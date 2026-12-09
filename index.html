@@ -278,7 +278,18 @@ body.exam .top{display:none}
 .choice button.on{border-color:var(--purple);background:var(--purple-l);color:var(--purple)}
 .choice button:disabled{cursor:default}
 .qtext{margin:8px 0}
+.msbox{background:#f4f1fb;border-left:4px solid var(--purple);border-radius:8px;padding:6px 12px;margin:6px 0 10px;font-size:.86rem}.msbox .lbl{color:var(--purple);margin-bottom:2px}.msbox ul{margin:0;padding-left:18px}.msbox li{margin:2px 0}
 .asrub{width:100%;border-collapse:collapse;font-size:.88rem}.asrub td,.asrub th{border:1px solid var(--line);padding:6px 8px;vertical-align:top;text-align:left}.asrub th{background:#eef1f7}
+
+#dataview{position:fixed;inset:0;z-index:90;background:rgba(20,28,50,.55);display:flex;align-items:flex-start;justify-content:center;padding:24px;overflow:auto}
+#dataview .dvin{background:#fff;border-radius:14px;max-width:900px;width:100%;padding:18px 22px;position:relative;box-shadow:0 10px 40px rgba(0,0,0,.3)}
+#dataview h2{margin:0 0 6px;color:var(--navy)}.dvclose{float:right}
+.dvchart{width:100%;height:auto;background:#fafbfe;border:1px solid var(--line);border-radius:10px;margin:8px 0}
+.dvnav{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0;font-size:.88rem}
+.dvtab{border-collapse:collapse;width:100%;font-family:"JetBrains Mono",monospace;font-size:.82rem}
+.dvtab th,.dvtab td{border:1px solid var(--line);padding:3px 6px;text-align:right}.dvtab th{background:#eef1f7;color:#5b6478}
+.btn.databtn{background:var(--teal);color:#fff}
+.dsample{background:#f4f6fb;border:1px solid var(--line);border-radius:8px;padding:8px 12px;font-family:'JetBrains Mono',monospace;font-size:.85rem;white-space:pre-wrap;overflow-x:auto}
 </style>
 </head>
 <body>
@@ -800,7 +811,7 @@ function filled(key) {
   if (Array.isArray(v)) return v.length > 0;
   return v != null && v !== false && v !== '';
 }
-function computePct() { const s = S.cur; if (!s || !s.req.size) return 0; let f = 0; s.req.forEach(k => { if (filled(k)) f++; }); return Math.round(100 * f / s.req.size); }
+function computePct() { const s = S.cur; if (!s || !s.req.size) return 0; let f = 0, n = 0; s.req.forEach(k => { if (s.hidden && s.hidden.has(k)) return; n++; if (filled(k)) f++; }); return n ? Math.round(100 * f / n) : 0; }
 function updatePct() {
   const p = computePct(); const b = $('#pbar'); const t = $('#ptext');
   if (b) b.style.width = p + '%'; if (t) t.textContent = p + '% complete';
@@ -1140,6 +1151,7 @@ function partEl(p, o = {}) {
     case 'table': return tablePart(p, o);
     case 'text': return textBox(p.id, Math.max(3, p.n || 3), p.ph || '', !p.opt, o);
     case 'choice': return choicePart(p);
+    case 'databtn': return el('div', { style: 'margin:6px 0' }, el('button', { class: 'btn databtn', type: 'button', text: p.text || '📊 Open the data of my case', onclick: openDataFor }));
     case 'html': return el('div', { class: 'box ' + (p.cls || 'key') }, p.label ? el('div', { class: 'lbl', text: p.label }) : null, H(p.html));
     case 'code': case 'pseudo': return codePart(p.nopaste || !o.nopaste ? p : { ...p, nopaste: true });
     case 'flow': return flowPart(p);
@@ -1794,21 +1806,96 @@ function asBlock(b) {
   if (b.type === 'html') return el('div', { class: 'box ' + (b.cls || 'key') }, b.label ? el('div', { class: 'lbl', text: b.label }) : null, H(b.html));
   return partEl(b, { nopaste: true });
 }
+// a part or task shown only for one answer of a choice: showIf = {id, eq} (eq null = nothing chosen yet)
+function condWrap(cond, build) {
+  const s = S.cur; if (!cond || !s) return build();
+  const before = new Set(s.req); const node = build();
+  const keys = [...s.req].filter(k => !before.has(k));
+  (s.groups = s.groups || []).push({ id: cond.id, eq: cond.eq === undefined ? null : cond.eq, keys, node });
+  return node;
+}
+function applyGroups() {
+  const s = S.cur; if (!s || !s.groups) return;
+  s.hidden = new Set();
+  s.groups.forEach(g => { const v = s.A[g.id]; const on = g.eq === null ? !v : v === g.eq; g.node.style.display = on ? '' : 'none'; if (!on) g.keys.forEach(k => s.hidden.add(k)); });
+}
+
+// ---------- datasets inside the assessment (opened in an overlay, so full screen is kept)
+let AS_DATA = null;   // datasets of the assessment on screen
+function dataForMe(caseVal) { if (!AS_DATA) return null; return AS_DATA.find(d => d.case === caseVal) || null; }
+function openDataFor() {
+  if (!AS_DATA || !AS_DATA.length) return;
+  const c = S.cur && S.cur.A ? S.cur.A.case : null;
+  const d = dataForMe(c);
+  if (d) return openData(d);
+  // nothing chosen yet: let the student pick
+  showDataOverlay(el('div', null, el('h2', { text: 'Data' }), el('p', { text: 'Choose your case first (Section A). Or open the data of a case:' }),
+    el('div', { class: 'choice' }, AS_DATA.map(x => el('button', { type: 'button', text: x.case, onclick: () => openData(x) })))));
+}
+function showDataOverlay(content) {
+  let o = $('#dataview'); if (o) o.remove();
+  o = el('div', { id: 'dataview' }, el('div', { class: 'dvin' }, el('button', { class: 'btn sec dvclose', type: 'button', text: '✕ Close the data', onclick: () => o.remove() }), content));
+  o.addEventListener('copy', e => e.preventDefault()); o.addEventListener('contextmenu', e => e.preventDefault());
+  document.body.append(o);
+}
+function dataChart(vals, label) {
+  const W = 760, Hh = 200, pad = 36, n = vals.length;
+  let mn = Math.min(...vals), mx = Math.max(...vals); if (mx === mn) mx = mn + 1;
+  const step = Math.max(1, Math.ceil(n / 380)); const pts = [];
+  for (let i = 0; i < n; i += step) { let k = i; for (let j = i; j < Math.min(n, i + step); j++) if (Math.abs(vals[j] - vals[i]) > Math.abs(vals[k] - vals[i])) k = j; pts.push([k, vals[k]]); }
+  const X = i => pad + (W - pad - 8) * i / (n - 1), Y = v => Hh - 22 - (Hh - 34) * (v - mn) / (mx - mn);
+  const path = pts.map((p, i) => (i ? 'L' : 'M') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1)).join(' ');
+  return H(`<svg viewBox="0 0 ${W} ${Hh}" class="dvchart"><line x1="${pad}" y1="${Hh - 22}" x2="${W - 8}" y2="${Hh - 22}" stroke="#9aa3b5"/><line x1="${pad}" y1="10" x2="${pad}" y2="${Hh - 22}" stroke="#9aa3b5"/>
+    <text x="${pad - 4}" y="${Y(mx) + 4}" text-anchor="end" font-size="11" fill="#5b6478">${mx}</text><text x="${pad - 4}" y="${Y(mn) + 4}" text-anchor="end" font-size="11" fill="#5b6478">${mn}</text>
+    <text x="${pad}" y="${Hh - 6}" font-size="11" fill="#5b6478">index 0</text><text x="${W - 8}" y="${Hh - 6}" text-anchor="end" font-size="11" fill="#5b6478">index ${n - 1}</text>
+    <path d="${path}" fill="none" stroke="#5b3fa6" stroke-width="1.6"/><text x="${W / 2}" y="14" text-anchor="middle" font-size="12" fill="#1d2b4f" font-weight="700">${esc(label)} — position in the list →</text></svg>`);
+}
+function openData(d) {
+  let si = 0, page = 0; const per = 100;
+  const box = el('div');
+  const draw = () => {
+    const ser = d.series[si], vals = ser.values, pages = Math.ceil(vals.length / per);
+    box.innerHTML = '';
+    box.append(el('h2', { text: d.title }), d.note ? el('p', { class: 'small', html: d.note }) : null);
+    if (d.series.length > 1) box.append(el('div', { class: 'choice' }, d.series.map((x, i) => el('button', { type: 'button', class: i === si ? 'on' : '', text: x.name, onclick: () => { si = i; page = 0; draw(); } }))));
+    box.append(el('div', { class: 'small', html: `<b>${esc(ser.name)}</b> · ${vals.length.toLocaleString('en')} values · Python list <code>${esc(ser.var || 'data')}</code> · indexes 0 – ${vals.length - 1}` }), dataChart(vals, ser.name));
+    const go = el('input', { type: 'number', min: 0, max: vals.length - 1, placeholder: 'index', style: 'width:90px' });
+    box.append(el('div', { class: 'dvnav' },
+      el('button', { class: 'btn sec sm', type: 'button', text: '⏮', onclick: () => { page = 0; draw(); } }),
+      el('button', { class: 'btn sec sm', type: 'button', text: '◀ 100', onclick: () => { page = Math.max(0, page - 1); draw(); } }),
+      el('span', { text: `values ${page * per} – ${Math.min(vals.length, (page + 1) * per) - 1}  (page ${page + 1} of ${pages})` }),
+      el('button', { class: 'btn sec sm', type: 'button', text: '100 ▶', onclick: () => { page = Math.min(pages - 1, page + 1); draw(); } }),
+      el('button', { class: 'btn sec sm', type: 'button', text: '⏭', onclick: () => { page = pages - 1; draw(); } }),
+      el('span', null, ' Go to ', go, el('button', { class: 'btn sec sm', type: 'button', text: 'Go', onclick: () => { const v = +go.value; if (v >= 0 && v < vals.length) { page = Math.floor(v / per); draw(); } } }))));
+    const t = el('table', { class: 'dvtab' }, el('tr', null, el('th', { text: 'index' }), [...Array(10).keys()].map(k => el('th', { text: '+' + k }))));
+    for (let r = 0; r < 10; r++) { const st = page * per + r * 10; if (st >= vals.length) break; t.append(el('tr', null, el('th', { text: st }), [...Array(10).keys()].map(k => el('td', { text: st + k < vals.length ? (ser.dec != null ? Number(vals[st + k]).toFixed(ser.dec) : String(vals[st + k])) : '' })))); }
+    box.append(t);
+  };
+  draw(); showDataOverlay(box);
+}
+
+function msBox(ms) {
+  return el('div', { class: 'msbox' }, el('div', { class: 'lbl', text: 'Mark scheme' }), el('ul', null, ms.map(t => el('li', { html: t }))));
+}
 function renderExamContent(c, w) {
+  AS_DATA = c.datasets || null;
+  const s0 = S.cur; if (s0) { s0.groups = []; s0.listeners.add(k => { if ((s0.groups || []).some(g => g.id === k)) { applyGroups(); updatePct(); } }); }
   (c.blocks || []).forEach(b => w.append(asBlock(b)));
   (c.sections || []).forEach(sec => {
     w.append(el('div', { class: 'sec' }, sec.title, sec.marks ? el('small', { text: `[${sec.marks} marks]` }) : null));
     if (sec.note) w.append(el('div', { class: 'note2', html: sec.note }));
     (sec.items || []).forEach(it => {
       const hasFlow = (it.parts || []).some(p => p.type === 'flow');
-      w.append(el('div', { class: 'task' },
+      w.append(condWrap(it.showIf, () => el('div', { class: 'task' },
         el('div', { class: 'tt' }, el('span', { class: 'tl', text: it.label }), it.marks ? el('span', { class: 'min', text: `[${it.marks}]` }) : null),
         el('p', { class: 'qtext', html: it.text }),
+        it.ms ? msBox(it.ms) : null,
         hasFlow && !S.cur.ro ? el('div', { class: 'note2 small', html: '<b>How to draw:</b> build the flowchart in the table — one row per block. Choose the <b>shape</b>, type the <b>text</b>, and in <b>Next / Yes →</b> and <b>No →</b> write the number of the block the arrow goes to (empty = the next block). <b>+ Add block</b> adds a row. The picture on the right draws itself.' }) : null,
-        (it.parts || []).map(p => partEl(p, { nopaste: true }))));
+        (it.parts || []).map(p => condWrap(p.showIf, () => partEl(p, { nopaste: true }))))));
     });
   });
   (c.after || []).forEach(b => w.append(asBlock(b)));
+  applyGroups(); updatePct();
 }
 
 // ---------- student: list + exam
@@ -1910,6 +1997,7 @@ function startExam(root, aid, m, content, doc, resume) {
   const clock = el('span', { class: 'clock', id: 'exclock' });
   const warn = el('span', { class: 'xwarn', id: 'exwarn' });
   const bar = el('div', { class: 'exambar' }, el('b', { text: m.title }), el('span', { style: 'flex:1' }), clock, warn, el('span', { id: 'saved', class: 'saved', style: 'color:#cfd6e6' }),
+    content.datasets ? el('button', { class: 'btn databtn', type: 'button', text: '📊 Data', onclick: openDataFor }) : null,
     el('button', { class: 'btn or', type: 'button', text: 'Submit', onclick: async () => {
       const p = computePct();
       if (await confirmBox(`Submit now? Your work is <b>${p}%</b> complete. After submitting you cannot change your answers.`, 'Submit', 'Not yet')) examSubmit('manual');
@@ -1974,7 +2062,7 @@ async function examSubmit(reason) {
   let ok = false;
   for (let i = 0; i < 6 && !ok; i++) { try { await Backend.saveAssessResult(aid, d); ok = true; } catch (e) { console.warn(e); if (/permission/i.test(e.code || e.message)) break; await new Promise(r => setTimeout(r, 2500)); } }
   AS.results[aid] = JSON.parse(JSON.stringify(d));
-  EXAM = null; S.cur = null; document.body.classList.remove('exam'); hideExamCover();
+  EXAM = null; S.cur = null; document.body.classList.remove('exam'); hideExamCover(); { const dv = $('#dataview'); if (dv) dv.remove(); }
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   root.innerHTML = '';
   root.append(el('div', { class: 'wrap' }, el('div', { class: 'card lockcard' }, el('div', { class: 'lockico', text: ok ? '✅' : '⚠️' }),
