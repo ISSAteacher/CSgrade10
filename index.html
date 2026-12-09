@@ -429,6 +429,10 @@ function DemoBackend() {
     watchAllAssessResults(cb) { const f = () => cb(JSON.parse(JSON.stringify(load().assessResults || {}))); f(); return changed.on(f); },
     async teacherPatchAssessResult(uid, aid, patch) { const d = load(); const R = (d.assessResults = d.assessResults || {}); R[uid] = R[uid] || {}; R[uid][aid] = { ...(R[uid][aid] || {}), ...patch }; persist(); changed.emit(); },
     async deleteAssessResult(uid, aid) { const d = load(); if (d.assessResults && d.assessResults[uid]) delete d.assessResults[uid][aid]; persist(); changed.emit(); },
+    async setStudentClass(u, cls) {
+      const d = load(); if (d.users[u.uid]) d.users[u.uid].cls = cls;
+      (d.roster || []).forEach(r => { if (lc(r.email) === lc(u.email)) r.cls = cls; }); persist(); changed.emit();
+    },
     async deleteStudent(u) {
       const d = load(); delete d.users[u.uid]; delete d.progress[u.uid]; delete d.feedback[u.uid]; if (d.passwords) delete d.passwords[u.uid];
       d.roster = (d.roster || []).filter(r => lc(r.email) !== lc(u.email)); persist(); changed.emit(); return true;
@@ -579,6 +583,13 @@ function FirebaseBackend() {
     },
     async teacherPatchAssessResult(uid, aid, patch) { await F.setDoc(F.doc(db, 'assessResults', uid, 'answers', aid), patch, { merge: true }); },
     async deleteAssessResult(uid, aid) { await F.deleteDoc(F.doc(db, 'assessResults', uid, 'answers', aid)); },
+    // move a student to another class: only the class changes; login, password, answers and feedback stay (they are stored by uid)
+    async setStudentClass(u, cls) {
+      await F.setDoc(F.doc(db, 'users', u.uid), { cls }, { merge: true });
+      const r = F.doc(db, 'roster', lc(u.email));
+      const rs = await F.getDoc(r);
+      await F.setDoc(r, { name: (rs.exists() && rs.data().name) || u.name || '', cls }, { merge: true });
+    },
     // delete a student: the login account (possible only when the password is known) and all their data
     async deleteStudent(u, pw) {
       let authDeleted = false;
@@ -1577,7 +1588,8 @@ function tStudents(w) {
     tb.append(el('tr', null, el('td', { text: u.name }), el('td', { text: u.email }), el('td', { text: u.cls || '' }),
       el('td', { class: 'mono', text: pw ? (T.showPw ? pw : '••••••••') : 'unknown' }),
       el('td', { text: u.lastSeen ? new Date(u.lastSeen).toLocaleString() : 'never' }), el('td', { text: isOnline(u) && u.current ? 'Lesson ' + u.current : '' }),
-      el('td', { style: 'white-space:nowrap' }, el('button', { class: 'btn sec', type: 'button', text: 'Set new password', onclick: () => setPwDialog(u, pw) }), ' ',
+      el('td', { style: 'white-space:nowrap' }, el('button', { class: 'btn sec', type: 'button', text: 'Change class', onclick: () => setClassDialog(u) }), ' ',
+        el('button', { class: 'btn sec', type: 'button', text: 'Set new password', onclick: () => setPwDialog(u, pw) }), ' ',
         el('button', { class: 'btn warn', type: 'button', text: 'Delete', onclick: () => deleteStudentDialog(u, pw) }))));
   });
   const csvAll = () => 'Name;Email;Class;Password\n' + usersShown().map(u => [u.name, u.email, u.cls || '', (T.passwords[u.uid] || {}).password || ''].join(';')).join('\n');
@@ -1610,6 +1622,29 @@ async function deleteStudentDialog(u, pw) {
     if (authDeleted || Backend.mode === 'demo') toast(u.name + ' deleted');
     else await confirmBox(`${esc(u.name)} was removed from the course list, but the <b>login account still exists</b> (the site does not know the password).<br><br>To remove it completely: Firebase → Security → Authentication → Users → find <b>${esc(u.email)}</b> → ⋮ → <b>Delete account</b>. Then you can create the account again.`, 'OK', 'Close');
   } catch (e) { toast('Error: ' + (e.code || e.message)); }
+}
+
+function setClassDialog(u) {
+  const known = [...new Set(classes().filter(c => c && c !== '—'))].sort();
+  const inp = el('input', { type: 'text', list: 'clslist', placeholder: 'e.g. 10C' }); inp.value = u.cls || '';
+  const dl = el('datalist', { id: 'clslist' }, known.map(c => el('option', { value: c })));
+  const msg = el('div', { class: 'small', style: 'min-height:1.2em;margin-top:6px' });
+  const m = el('div', { class: 'modal' }, el('div', { class: 'inner', style: 'max-width:460px;padding:22px' },
+    el('h3', { text: 'Change class: ' + u.name }),
+    el('p', { class: 'small', html: `Now in <b>${esc(u.cls || '—')}</b>. Choose or type the new class. The login, password, lesson answers, feedback and assessment results stay the same.` }),
+    el('div', { class: 'choice' }, known.map(c => el('button', { type: 'button', text: c, class: c === u.cls ? 'on' : '', onclick: () => { inp.value = c; m.querySelectorAll('.choice button').forEach(b => b.classList.toggle('on', b.textContent === c)); } }))),
+    inp, dl, msg,
+    el('div', { style: 'display:flex;gap:10px;justify-content:flex-end;margin-top:12px' },
+      el('button', { class: 'btn sec', type: 'button', text: 'Cancel', onclick: () => m.remove() }),
+      el('button', { class: 'btn', type: 'button', text: 'Save class', onclick: async (e) => {
+        const c = inp.value.trim().toUpperCase().replace(/\s+/g, '');
+        if (!c) { msg.textContent = 'Type a class.'; return; }
+        if (c === (u.cls || '')) { m.remove(); return; }
+        e.target.disabled = true; msg.textContent = 'Saving…';
+        try { await Backend.setStudentClass(u, c); u.cls = c; m.remove(); teacherRefresh(); toast(`${u.name} moved to ${c}. They see the new class after logging in again or reloading the page.`, 6000); }
+        catch (err) { e.target.disabled = false; msg.textContent = 'Error: ' + (err.code || err.message); }
+      } }))));
+  document.body.append(m);
 }
 
 function setPwDialog(u, oldPw) {
