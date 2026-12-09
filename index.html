@@ -549,9 +549,9 @@ function FirebaseBackend() {
     watchAssessMeta(cb) {
       return F.onSnapshot(F.collection(db, 'assessMeta'), qs => { const o = {}; qs.forEach(d => o[d.id] = d.data()); cb(o); }, e => { console.warn(e); cb({}); });
     },
-    async getAssessment(aid) { const s = await F.getDoc(F.doc(db, 'assessments', aid)); return s.exists() ? s.data() : null; },
+    async getAssessment(aid) { const s = await F.getDoc(F.doc(db, 'assessments', aid)); if (!s.exists()) return null; const x = s.data(); return typeof x.json === 'string' ? JSON.parse(x.json) : x; },
     async saveAssessment(aid, meta, content) {
-      await F.setDoc(F.doc(db, 'assessments', aid), JSON.parse(JSON.stringify(content)));
+      await F.setDoc(F.doc(db, 'assessments', aid), { json: JSON.stringify(content) });   // stored as text: Firestore does not allow nested arrays (table rows)
       await F.setDoc(F.doc(db, 'assessMeta', aid), meta);
     },
     async patchAssessMeta(aid, patch) { await F.setDoc(F.doc(db, 'assessMeta', aid), patch, { merge: true }); },
