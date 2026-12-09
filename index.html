@@ -253,6 +253,32 @@ table.prog th.fa{background:var(--purple-l)}
 @keyframes sp{to{transform:rotate(360deg)}}
 @media print{.top,.savebar,.finish,.ed .bar2{display:none}}
 
+/* assessments */
+.ascard .ashd{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
+.ascard h3{margin:0;font-size:1.1rem}
+.box.locked{background:#eef1f7;border:1.5px solid var(--line)}
+.btn.sm{padding:4px 9px;font-size:.8rem}
+.rules ol{padding-left:22px;line-height:1.55}.rules li{margin:6px 0}
+body.exam .top{display:none}
+.exambar{position:sticky;top:0;z-index:40;background:var(--navy);color:#fff;display:flex;gap:14px;align-items:center;padding:8px 18px;flex-wrap:wrap}
+.exambar .clock{font-family:"JetBrains Mono",monospace;font-weight:800;font-size:1.15rem;background:rgba(255,255,255,.12);border-radius:8px;padding:2px 10px}
+.exambar .clock.low{background:var(--red);animation:blink 1s step-start infinite}
+@keyframes blink{50%{opacity:.6}}
+.exambar .xwarn{font-weight:800;font-size:.85rem;border-radius:8px;padding:3px 9px;background:rgba(255,255,255,.12)}
+.exambar .xwarn.bad{background:var(--orange);color:#fff}
+.examwrap{padding-bottom:60px}
+.pb2{display:flex;gap:12px;align-items:center;margin:10px 0}
+.pb2 .pb{flex:1;max-width:300px;height:8px;background:#e3e8f1;border-radius:6px;overflow:hidden}
+.pb2 .pb i{display:block;height:100%;background:var(--teal);transition:width .3s}
+#examcover{position:fixed;inset:0;z-index:100;background:#1d2b4f;color:#fff;display:flex;align-items:center;justify-content:center;padding:20px;text-align:center}
+#examcover .in{max-width:520px}#examcover h2{color:#fff;margin:8px 0}#examcover p{font-size:1.05rem;line-height:1.5}
+.asmon td,.asmon th{white-space:nowrap}.asmon .bad{color:var(--red);font-weight:800}
+.choice{display:flex;gap:10px;flex-wrap:wrap;margin:8px 0}
+.choice button{border:2px solid var(--line);background:#fff;border-radius:10px;padding:10px 18px;font-weight:800;color:var(--navy);cursor:pointer}
+.choice button.on{border-color:var(--purple);background:var(--purple-l);color:var(--purple)}
+.choice button:disabled{cursor:default}
+.qtext{margin:8px 0}
+.asrub{width:100%;border-collapse:collapse;font-size:.88rem}.asrub td,.asrub th{border:1px solid var(--line);padding:6px 8px;vertical-align:top;text-align:left}.asrub th{background:#eef1f7}
 </style>
 </head>
 <body>
@@ -314,6 +340,7 @@ function DemoBackend() {
       's1': { uid: 's1', email: 'aigerim.b@school.kz', name: 'Aigerim Bekova', cls: '10A' },
       's2': { uid: 's2', email: 'arman.s@school.kz', name: 'Arman Sadykov', cls: '10A' },
       's3': { uid: 's3', email: 'dana.o@school.kz', name: 'Dana Omarova', cls: '10B' },
+      's4': { uid: 's4', email: 'alina.n@school.kz', name: 'Alina Nurlanova', cls: '10C' },
       't1': { uid: 't1', email: CONFIG.teachers[0] || 'teacher@school.kz', name: 'Teacher', cls: '' },
     };
     const progress = { s1: {}, s2: {}, s3: {} };
@@ -373,6 +400,24 @@ function DemoBackend() {
     watchPasswords(cb) { const f = () => cb(JSON.parse(JSON.stringify(load().passwords || {}))); f(); return changed.on(f); },
     async storePassword(uid, email, pw) { const d = load(); d.passwords = d.passwords || {}; d.passwords[uid] = { email, password: pw }; persist(); changed.emit(); },
     async setPassword(u, oldPw, newPw) { await this.storePassword(u.uid, u.email, newPw); },
+    // assessments (demo)
+    watchAssessMeta(cb) { const f = () => cb(JSON.parse(JSON.stringify(load().assessMeta || {}))); f(); return changed.on(f); },
+    async getAssessment(aid) { const d = load(); const m = (d.assessMeta || {})[aid]; if (!m) return null; if (!me.isTeacher && !(m.status === 'open' && (m.classes || []).includes(me.cls))) throw new Error('permission-denied'); return JSON.parse(JSON.stringify((d.assessments || {})[aid] || null)); },
+    async saveAssessment(aid, meta, content) { const d = load(); (d.assessMeta = d.assessMeta || {})[aid] = meta; (d.assessments = d.assessments || {})[aid] = content; persist(); changed.emit(); },
+    async patchAssessMeta(aid, patch) { const d = load(); d.assessMeta[aid] = { ...d.assessMeta[aid], ...patch }; persist(); changed.emit(); },
+    async deleteAssessment(aid) { const d = load(); delete d.assessMeta[aid]; delete d.assessments[aid]; persist(); changed.emit(); },
+    async loadMyAssessResults() { return JSON.parse(JSON.stringify(((load().assessResults || {})[me.uid]) || {})); },
+    async loadMyAssessResult(aid) { const r = ((load().assessResults || {})[me.uid] || {})[aid]; return r ? JSON.parse(JSON.stringify(r)) : null; },
+    async saveAssessResult(aid, doc) {
+      const d = load(); const m = (d.assessMeta || {})[aid]; const R = (d.assessResults = d.assessResults || {}); R[me.uid] = R[me.uid] || {};
+      const old = R[me.uid][aid];
+      if (!m || m.status !== 'open' || (old && old.submitted)) { const e = new Error('permission-denied'); e.code = 'permission-denied'; throw e; }
+      R[me.uid][aid] = JSON.parse(JSON.stringify({ ...doc, updated: new Date().toISOString() })); persist(); changed.emit();
+    },
+    watchMyAssessResult(aid, cb) { const f = () => { const r = ((load().assessResults || {})[me.uid] || {})[aid]; cb(r ? JSON.parse(JSON.stringify(r)) : null); }; f(); return changed.on(f); },
+    watchAllAssessResults(cb) { const f = () => cb(JSON.parse(JSON.stringify(load().assessResults || {}))); f(); return changed.on(f); },
+    async teacherPatchAssessResult(uid, aid, patch) { const d = load(); const R = (d.assessResults = d.assessResults || {}); R[uid] = R[uid] || {}; R[uid][aid] = { ...(R[uid][aid] || {}), ...patch }; persist(); changed.emit(); },
+    async deleteAssessResult(uid, aid) { const d = load(); if (d.assessResults && d.assessResults[uid]) delete d.assessResults[uid][aid]; persist(); changed.emit(); },
     async deleteStudent(u) {
       const d = load(); delete d.users[u.uid]; delete d.progress[u.uid]; delete d.feedback[u.uid]; if (d.passwords) delete d.passwords[u.uid];
       d.roster = (d.roster || []).filter(r => lc(r.email) !== lc(u.email)); persist(); changed.emit(); return true;
@@ -500,6 +545,29 @@ function FirebaseBackend() {
       } finally { this._appM.deleteApp(sec).catch(() => {}); }
       await this.storePassword(u.uid, u.email, newPw);
     },
+    // assessments (Firestore): assessMeta/{aid}, assessments/{aid}, assessResults/{uid}/answers/{aid}
+    watchAssessMeta(cb) {
+      return F.onSnapshot(F.collection(db, 'assessMeta'), qs => { const o = {}; qs.forEach(d => o[d.id] = d.data()); cb(o); }, e => { console.warn(e); cb({}); });
+    },
+    async getAssessment(aid) { const s = await F.getDoc(F.doc(db, 'assessments', aid)); return s.exists() ? s.data() : null; },
+    async saveAssessment(aid, meta, content) {
+      await F.setDoc(F.doc(db, 'assessments', aid), JSON.parse(JSON.stringify(content)));
+      await F.setDoc(F.doc(db, 'assessMeta', aid), meta);
+    },
+    async patchAssessMeta(aid, patch) { await F.setDoc(F.doc(db, 'assessMeta', aid), patch, { merge: true }); },
+    async deleteAssessment(aid) { await F.deleteDoc(F.doc(db, 'assessMeta', aid)); await F.deleteDoc(F.doc(db, 'assessments', aid)); },
+    async loadMyAssessResults() { const qs = await F.getDocs(F.collection(db, 'assessResults', me.uid, 'answers')); const o = {}; qs.forEach(d => o[d.id] = d.data()); return o; },
+    async loadMyAssessResult(aid) { const s = await F.getDoc(F.doc(db, 'assessResults', me.uid, 'answers', aid)); return s.exists() ? s.data() : null; },
+    async saveAssessResult(aid, doc) {
+      const d = JSON.parse(JSON.stringify(doc)); delete d.updated;
+      await F.setDoc(F.doc(db, 'assessResults', me.uid, 'answers', aid), { ...d, updated: F.serverTimestamp() });
+    },
+    watchMyAssessResult(aid, cb) { return F.onSnapshot(F.doc(db, 'assessResults', me.uid, 'answers', aid), s => cb(s.exists() ? s.data() : null), e => console.warn(e)); },
+    watchAllAssessResults(cb) {
+      return F.onSnapshot(F.collectionGroup(db, 'answers'), qs => { const o = {}; qs.forEach(d => { const uid = d.ref.parent.parent.id; (o[uid] = o[uid] || {})[d.id] = d.data(); }); cb(o); }, e => console.warn(e));
+    },
+    async teacherPatchAssessResult(uid, aid, patch) { await F.setDoc(F.doc(db, 'assessResults', uid, 'answers', aid), patch, { merge: true }); },
+    async deleteAssessResult(uid, aid) { await F.deleteDoc(F.doc(db, 'assessResults', uid, 'answers', aid)); },
     // delete a student: the login account (possible only when the password is known) and all their data
     async deleteStudent(u, pw) {
       let authDeleted = false;
@@ -743,7 +811,7 @@ function scheduleSave(fast) {
   if (fast) { clearTimeout(s.timer); s.timer = setTimeout(saveNow, 50); return; }
   if (s.timer) return;
   setSaved('Changes will be saved in a few seconds…');
-  s.timer = setTimeout(saveNow, CONFIG.saveEverySeconds * 1000 || 15000);
+  s.timer = setTimeout(saveNow, s.exam ? 3000 : (CONFIG.saveEverySeconds * 1000 || 15000));
 }
 async function saveNow() {
   const s = S.cur; if (!s || s.ro || s.noSave) return;
@@ -752,8 +820,8 @@ async function saveNow() {
   s.doc.time = (s.doc.time || 0) + Math.round((Date.now() - s.activeStart) / 1000); s.activeStart = Date.now();
   s.doc.pct = computePct();
   try {
-    await Backend.saveProgress(s.n, s.doc);
-    S.progress[s.n] = JSON.parse(JSON.stringify(s.doc));
+    if (s.saveFn) await s.saveFn(s.doc);
+    else { await Backend.saveProgress(s.n, s.doc); S.progress[s.n] = JSON.parse(JSON.stringify(s.doc)); }
     s.dirty = false; setSaved('Saved ✓ ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
   } catch (e) {
     console.error(e);
@@ -789,7 +857,7 @@ window.addEventListener('blur', () => setTimeout(() => { if (!document.hasFocus(
 window.addEventListener('focus', () => { if (!document.hidden) awayEnd(); });
 window.addEventListener('beforeunload', e => { if (S.cur && S.cur.dirty) { saveNow(); e.preventDefault(); e.returnValue = ''; } });
 document.addEventListener('fullscreenchange', () => {
-  const s = S.cur; if (!s) return;
+  const s = S.cur; if (!s || s.exam || typeof s.n !== 'number') return;
   const L = LES(s.n);
   if (L.kind === 'fa' && s.faStarted && !s.doc.submitted && !document.fullscreenElement) { logEvent('left full screen'); showFsBar(true); }
   if (document.fullscreenElement) showFsBar(false);
@@ -1070,15 +1138,28 @@ function chartPart(p) {
 function partEl(p, o = {}) {
   switch (p.type) {
     case 'table': return tablePart(p, o);
-    case 'text': return textBox(p.id, Math.max(3, p.n), '', true, o);
+    case 'text': return textBox(p.id, Math.max(3, p.n || 3), p.ph || '', !p.opt, o);
+    case 'choice': return choicePart(p);
+    case 'html': return el('div', { class: 'box ' + (p.cls || 'key') }, p.label ? el('div', { class: 'lbl', text: p.label }) : null, H(p.html));
     case 'code': case 'pseudo': return codePart(p.nopaste || !o.nopaste ? p : { ...p, nopaste: true });
     case 'flow': return flowPart(p);
-    case 'img': return el('figure', { class: 'figure', style: 'margin:8px 0;text-align:center' }, el('img', { src: IMGSRC(p.src), style: `width:${p.w || 80}%`, alt: '' }), p.caption ? el('figcaption', { class: 'small', html: p.caption }) : null);
-    case 'field': return el('div', { class: 'field' }, el('label', { html: p.label }), textBox(p.id, p.big ? 3 : 1, '', true, o));
+    case 'img': return el('figure', { class: 'figure', style: 'margin:8px 0;text-align:center' }, el('img', { src: p.data || IMGSRC(p.src), style: `width:${p.w || 80}%`, alt: '' }), p.caption ? el('figcaption', { class: 'small', html: p.caption }) : null);
+    case 'field': return el('div', { class: 'field' }, el('label', { html: p.label }), textBox(p.id, p.big ? 3 : 1, p.ph || '', !p.opt, o));
     case 'note': return el('div', { class: 'note2', html: p.text });
     case 'chart': return chartPart(p);
   }
   return el('div');
+}
+
+function choicePart(p) {
+  const s = S.cur; need(p.id);
+  const box = el('div', { class: 'choice' });
+  p.options.forEach(v => {
+    const b = el('button', { type: 'button', text: v, class: s.A[p.id] === v ? 'on' : '', disabled: s.ro });
+    b.onclick = () => { setA(p.id, v); box.querySelectorAll('button').forEach(x => x.classList.toggle('on', x.textContent === v)); };
+    box.append(b);
+  });
+  return box;
 }
 
 // ======================================================================= lesson pages
@@ -1358,9 +1439,11 @@ function teacherStart() {
   T.unsub.push(Backend.watchAllProgress(p => { T.progress = p; teacherRefresh(); }));
   T.unsub.push(Backend.watchAllFeedback(f => { T.feedback = f; teacherRefresh(); }));
   T.unsub.push(Backend.watchPasswords(p => { T.passwords = p || {}; teacherRefresh(); }));
+  T.unsub.push(Backend.watchAllAssessResults(r => { AS.all = r || {}; asRefresh(); }));
 }
 let _tRefreshTimer = null;
 function teacherRefresh() {
+  asRefresh();
   if (!(location.hash.startsWith('#/teacher') || (!location.hash && S.user && S.user.isTeacher))) return;
   if (document.querySelector('.modal')) return;    // do not rebuild under an open modal
   clearTimeout(_tRefreshTimer); _tRefreshTimer = setTimeout(() => renderTeacher($('#main')), 150);
@@ -1687,6 +1770,344 @@ function trainBox(n) {
     el('button', { class: 'btn', type: 'button', text: 'Practise in the Trainer →', onclick: () => go('#/trainer/' + t) }));
 }
 
+/* ================================================================== ASSESSMENTS (Assessment tab) */
+const AS = { meta: {}, results: {}, all: {}, content: {} };
+const asKey = aid => 'A_' + aid;
+let EXAM = null;   // the assessment a student is writing right now
+const REASON = { manual: 'submitted by the student', time: 'automatically — time ran out', exits: 'automatically — left full screen 3 times', closed: 'automatically — the teacher closed the assessment' };
+const asForMe = m => !!m && (m.classes || []).includes(S.user.cls);
+function asTotalSecs(doc, m) {
+  if (doc && doc.reopenAt) return ((doc.reopenMin || 10) + (doc.extraMin || 0)) * 60;
+  return ((m.duration || 40) + ((doc && doc.extraMin) || 0)) * 60;
+}
+function asRemaining(doc, m) {
+  if (!doc || !doc.startedAt) return asTotalSecs(doc, m);
+  const from = new Date(doc.reopenAt || doc.startedAt).getTime();
+  return Math.max(0, Math.round(asTotalSecs(doc, m) - (Date.now() - from) / 1000));
+}
+const fmtClock = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+const asTime = v => { if (!v) return ''; const d = v.toDate ? v.toDate() : new Date(v); return isNaN(d) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); };
+const asMs = v => { if (!v) return 0; const d = v.toDate ? v.toDate() : new Date(v); return isNaN(d) ? 0 : d.getTime(); };
+
+// ---------- content renderer (used by students, the preview and the teacher's view)
+function asBlock(b) {
+  if (b.type === 'html') return el('div', { class: 'box ' + (b.cls || 'key') }, b.label ? el('div', { class: 'lbl', text: b.label }) : null, H(b.html));
+  return partEl(b, { nopaste: true });
+}
+function renderExamContent(c, w) {
+  (c.blocks || []).forEach(b => w.append(asBlock(b)));
+  (c.sections || []).forEach(sec => {
+    w.append(el('div', { class: 'sec' }, sec.title, sec.marks ? el('small', { text: `[${sec.marks} marks]` }) : null));
+    if (sec.note) w.append(el('div', { class: 'note2', html: sec.note }));
+    (sec.items || []).forEach(it => {
+      const hasFlow = (it.parts || []).some(p => p.type === 'flow');
+      w.append(el('div', { class: 'task' },
+        el('div', { class: 'tt' }, el('span', { class: 'tl', text: it.label }), it.marks ? el('span', { class: 'min', text: `[${it.marks}]` }) : null),
+        el('p', { class: 'qtext', html: it.text }),
+        hasFlow && !S.cur.ro ? el('div', { class: 'note2 small', html: '<b>How to draw:</b> build the flowchart in the table — one row per block. Choose the <b>shape</b>, type the <b>text</b>, and in <b>Next / Yes →</b> and <b>No →</b> write the number of the block the arrow goes to (empty = the next block). <b>+ Add block</b> adds a row. The picture on the right draws itself.' }) : null,
+        (it.parts || []).map(p => partEl(p, { nopaste: true }))));
+    });
+  });
+  (c.after || []).forEach(b => w.append(asBlock(b)));
+}
+
+// ---------- student: list + exam
+function renderAssess(root, aid, mode) {
+  S.cur = null; root.innerHTML = '';
+  const w = el('div', { class: 'wrap' + (S.user.isTeacher ? ' wide' : '') }); root.append(w);
+  if (S.user.isTeacher) { if (aid && mode === 'preview') return asPreview(w, aid); if (aid) return tAssessMonitor(w, aid); return tAssessAdmin(w); }
+  if (aid) return openExam(root, aid);
+  w.append(el('div', { class: 'hello' }, el('h1', { text: 'Assessments' }), el('p', { class: 'small', text: 'Assessments your teacher has opened for your class. Read the rules carefully before you start.' })));
+  const ids = Object.keys(AS.meta).filter(id => asForMe(AS.meta[id]) && (AS.meta[id].status === 'open' || AS.results[id]));
+  if (!ids.length) w.append(el('div', { class: 'card', text: 'There is no assessment for your class at the moment.' }));
+  ids.sort((a, b) => asMs(AS.meta[b].createdAt) - asMs(AS.meta[a].createdAt)).forEach(id => {
+    const m = AS.meta[id], r = AS.results[id], fb = S.feedback[asKey(id)];
+    const st = !r || !r.startedAt ? 'Not started' : r.submitted ? 'Submitted — ' + (REASON[r.submitReason] || '') : `In progress · about ${Math.ceil(asRemaining(r, m) / 60)} min left`;
+    const canWrite = m.status === 'open' && !(r && r.submitted);
+    w.append(el('div', { class: 'card ascard' },
+      el('div', { class: 'ashd' }, el('h3', { text: m.title }), el('span', { class: 'tag b', text: 'Criterion ' + (m.crit || '') }), el('span', { class: 'tag', text: (m.duration || 40) + ' min' })),
+      el('div', { class: 'small', text: st }),
+      fb && (fb.level || fb.comment) ? el('div', { class: 'box fb' }, el('div', { class: 'lbl', text: 'Feedback from your teacher' }), fb.level ? el('div', null, el('b', { text: 'Level: ' }), String(fb.level)) : null, fb.comment ? el('div', { style: 'white-space:pre-wrap', text: fb.comment }) : null) : null,
+      el('div', { style: 'margin-top:10px' }, canWrite ? el('button', { class: 'btn or', type: 'button', text: r && r.startedAt ? 'Continue' : 'Open', onclick: () => go('#/assess/' + id) })
+        : r ? el('button', { class: 'btn sec', type: 'button', text: 'View my answers', onclick: () => go('#/assess/' + id) }) : null)));
+  });
+}
+
+async function openExam(root, aid) {
+  const m = AS.meta[aid];
+  const back = el('button', { class: 'btn sec', type: 'button', text: '← Assessments', onclick: () => go('#/assess') });
+  const msg = t => { root.innerHTML = ''; root.append(el('div', { class: 'wrap' }, el('div', { class: 'card' }, el('p', { text: t }), back))); };
+  if (!asForMe(m)) return msg('This assessment is not available for your class.');
+  root.innerHTML = '<div class="wrap"><div class="card"><span class="spinner"></span> Loading…</div></div>';
+  let content, doc = null;
+  try { content = AS.content[aid] || (AS.content[aid] = await Backend.getAssessment(aid)); } catch (e) { console.warn(e); return msg('This assessment is not open at the moment.'); }
+  if (!content) return msg('This assessment is not open at the moment.');
+  try { doc = await Backend.loadMyAssessResult(aid); } catch (e) { doc = AS.results[aid] || null; }
+  if (doc) AS.results[aid] = doc;
+  if (doc && doc.startedAt && !doc.submitted && asRemaining(doc, m) <= 0 && m.status === 'open') {
+    doc.submitted = true; doc.done = true; doc.submitReason = 'time'; doc.submittedAt = new Date().toISOString();
+    try { await Backend.saveAssessResult(aid, doc); } catch (e) { console.warn(e); }
+  }
+  if ((doc && doc.submitted) || m.status !== 'open') return examReadOnly(root, aid, m, content, doc);
+  examIntro(root, aid, m, content, doc);
+}
+
+function examReadOnly(root, aid, m, content, doc) {
+  root.innerHTML = '';
+  const w = el('div', { class: 'wrap' }); root.append(w);
+  S.cur = newSession(asKey(aid), doc || {}, { ro: true, noSave: true });
+  const fb = S.feedback[asKey(aid)];
+  w.append(el('div', { class: 'hero sa' }, el('div', { class: 'pills' }, el('span', { text: 'Assessment' }), el('span', { text: 'Criterion ' + (m.crit || '') })), el('h1', { text: m.title })));
+  w.append(el('div', { class: 'box locked', html: doc && doc.submitted ? `<b>Submitted</b> ${esc(REASON[doc.submitReason] || '')} at ${asTime(doc.submittedAt)}. You can read your answers here.` : 'This assessment is closed.' }));
+  if (fb && (fb.level || fb.comment)) w.append(el('div', { class: 'box fb' }, el('div', { class: 'lbl', text: 'Feedback from your teacher' }), fb.level ? el('div', null, el('b', { text: 'Level: ' }), String(fb.level)) : null, fb.comment ? el('div', { style: 'white-space:pre-wrap', text: fb.comment }) : null));
+  if (doc && doc.startedAt) renderExamContent(content, w);
+  w.append(el('div', { style: 'margin:20px 0' }, el('button', { class: 'btn sec', type: 'button', text: '← Assessments', onclick: () => go('#/assess') })));
+  window.scrollTo(0, 0);
+}
+
+function examIntro(root, aid, m, content, doc) {
+  root.innerHTML = '';
+  const reopened = !!(doc && doc.reopenAt && !doc.reopenSeen);
+  const resume = !!(doc && doc.startedAt) && !reopened;
+  const max = m.maxExits || 3;
+  const w = el('div', { class: 'wrap' }); root.append(w);
+  w.append(el('div', { class: 'hero sa' }, el('div', { class: 'pills' }, el('span', { text: 'Assessment' }), el('span', { text: 'Criterion ' + (m.crit || '') }), el('span', { text: (m.duration || 40) + ' minutes' })), el('h1', { text: m.title })));
+  const ok = el('input', { type: 'checkbox' });
+  const startBtn = el('button', { class: 'btn or', type: 'button', text: resume || reopened ? 'Continue the assessment' : 'Start the assessment', disabled: true });
+  ok.onchange = () => { startBtn.disabled = !ok.checked; };
+  w.append(el('div', { class: 'card rules' },
+    el('h2', { class: 'lx', text: resume ? 'You left the assessment' : 'Instructions — read before you start' }),
+    reopened ? el('div', { class: 'box key', html: `Your teacher reopened the assessment for you: you have <b>${(doc.reopenMin || 10) + (doc.extraMin || 0)} minutes</b> from the moment you press Continue, and the exit counter starts from 0. Your answers are kept.` }) : null,
+    resume ? el('div', { class: 'box warn', html: `You closed or reloaded the page during the assessment. This counts as <b>leaving full screen</b> (exit ${Math.min((doc.exits || 0) + 1, max)} of ${max}). Your answers are saved. Time left: <b>${fmtClock(asRemaining(doc, m))}</b>.` }) : null,
+    el('ol', null,
+      el('li', { html: `You have <b>${m.duration || 40} minutes</b>. The timer starts when you press <b>Start</b> and does not stop, even if you close the page.` }),
+      el('li', { html: 'The assessment opens in <b>full-screen mode</b>. Stay in full screen until you submit. Do not open other tabs, windows or programs.' }),
+      el('li', { html: `Leaving full screen, switching to another tab or window, or closing / reloading the page is counted. After the 1st and 2nd time you get a warning. <b>The ${max === 3 ? '3rd' : max + 'th'} time your work is submitted automatically.</b>` }),
+      el('li', { html: 'Your answers are <b>saved automatically</b> every few seconds. When the time runs out, your saved answers are <b>submitted automatically</b>.' }),
+      el('li', { html: 'Copying, pasting and the right mouse button are switched off. Use only your own knowledge — no notes, other devices or AI tools.' }),
+      el('li', { html: 'Your teacher can see your progress, the time and every time you leave full screen.' }),
+      el('li', { html: 'When you have finished, check your answers and press <b>Submit</b>. After submitting you cannot change your answers.' })),
+    el('label', { class: 'chk', style: 'margin:10px 0' }, ok, el('span', { html: '<b>I have read and understood the rules.</b>' })),
+    el('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' }, startBtn, el('button', { class: 'btn sec', type: 'button', text: '← Back', onclick: () => go('#/assess') }))));
+  startBtn.onclick = async () => {
+    startBtn.disabled = true;
+    try { if (document.fullscreenEnabled) await document.documentElement.requestFullscreen(); } catch (e) { /* continue */ }
+    if (reopened) { doc.reopenSeen = true; doc.reopenAt = new Date().toISOString(); }
+    startExam(root, aid, m, content, doc, resume);
+  };
+  window.scrollTo(0, 0);
+}
+
+function startExam(root, aid, m, content, doc, resume) {
+  S.cur = newSession(asKey(aid), doc || {}, {});
+  const s = S.cur; s.exam = true; s.saveFn = d => Backend.saveAssessResult(aid, d);
+  const d = s.doc;
+  if (!d.startedAt) { d.startedAt = new Date().toISOString(); d.name = S.user.name; d.cls = S.user.cls; d.email = S.user.email; }
+  d.exits = d.exits || 0; d.exitLog = d.exitLog || [];
+  EXAM = { aid, meta: m, content, root, lastViol: 0, warned5: false };
+  document.body.classList.add('exam');
+  root.innerHTML = '';
+  const clock = el('span', { class: 'clock', id: 'exclock' });
+  const warn = el('span', { class: 'xwarn', id: 'exwarn' });
+  const bar = el('div', { class: 'exambar' }, el('b', { text: m.title }), el('span', { style: 'flex:1' }), clock, warn, el('span', { id: 'saved', class: 'saved', style: 'color:#cfd6e6' }),
+    el('button', { class: 'btn or', type: 'button', text: 'Submit', onclick: async () => {
+      const p = computePct();
+      if (await confirmBox(`Submit now? Your work is <b>${p}%</b> complete. After submitting you cannot change your answers.`, 'Submit', 'Not yet')) examSubmit('manual');
+    } }));
+  const w = el('div', { class: 'wrap examwrap' }); root.append(bar, w);
+  w.append(el('div', { class: 'pb2' }, el('div', { class: 'pb' }, el('i', { id: 'pbar' })), el('span', { id: 'ptext', class: 'saved' })));
+  renderExamContent(content, w);
+  w.append(el('div', { class: 'finish' }, el('div', null, el('b', { text: 'Finished?' }), el('div', { class: 'small', style: 'color:#cfd6e6', text: 'Check every answer, then submit. Until then your answers are saved automatically.' })),
+    el('button', { class: 'btn or', type: 'button', text: 'Submit my assessment', onclick: () => bar.querySelector('button').click() })));
+  w.addEventListener('paste', e => { if (!e.defaultPrevented) { e.preventDefault(); toast('Pasting is switched off in this assessment.'); } }, false); w.addEventListener('drop', e => e.preventDefault()); w.addEventListener('copy', e => e.preventDefault()); w.addEventListener('cut', e => e.preventDefault()); w.addEventListener('contextmenu', e => e.preventDefault());
+  updatePct();
+  if (resume) examViolation('closed or reloaded the page', true);
+  if (!EXAM) return;
+  updateExamBar(); saveNow();
+  EXAM.timerId = setInterval(examTick, 1000);
+  EXAM.unwatch = Backend.watchMyAssessResult(aid, r => {   // the teacher can add minutes or close the work
+    if (!r || !S.cur || !S.cur.exam) return;
+    if ((r.extraMin || 0) !== (S.cur.doc.extraMin || 0)) { S.cur.doc.extraMin = r.extraMin || 0; toast(`Your teacher gave you extra time: +${r.extraMin} min in total.`); }
+  });
+  if (document.fullscreenEnabled && !document.fullscreenElement) showExamCover();
+  Backend.heartbeat('Assessment');
+  window.scrollTo(0, 0);
+}
+function updateExamBar() {
+  if (!EXAM || !S.cur) return;
+  const max = EXAM.meta.maxExits || 3, n = S.cur.doc.exits || 0;
+  const w = $('#exwarn'); if (w) { w.textContent = `Exits: ${n} / ${max}`; w.classList.toggle('bad', n > 0); }
+  examTick();
+}
+function examTick() {
+  if (!EXAM || !S.cur) return;
+  const r = asRemaining(S.cur.doc, EXAM.meta);
+  const c = $('#exclock'); if (c) { c.textContent = '⏱ ' + fmtClock(r); c.classList.toggle('low', r <= 300); }
+  if (r <= 300 && r > 0 && !EXAM.warned5) { EXAM.warned5 = true; toast('5 minutes left. Check your answers.', 5000); }
+  if (r <= 0) examSubmit('time');
+}
+function examViolation(kind, force) {
+  const s = S.cur; if (!EXAM || !s || !s.exam || s.doc.submitted || EXAM.finishing) return;
+  const now = Date.now(); if (!force && now - EXAM.lastViol < 2500) return; EXAM.lastViol = now;
+  s.doc.exits = (s.doc.exits || 0) + 1; s.doc.exitLog.push({ t: new Date().toISOString(), k: kind });
+  const max = EXAM.meta.maxExits || 3;
+  if (s.doc.exits >= max) { examSubmit('exits'); return; }
+  updateExamBar(); scheduleSave(true);
+  showExamCover(`You left the assessment (${kind}). This was exit <b>${s.doc.exits} of ${max}</b>. At exit ${max} your work is submitted automatically.`);
+}
+function showExamCover(text) {
+  let c = $('#examcover');
+  if (!c) { c = el('div', { id: 'examcover' }); document.body.append(c); }
+  c.innerHTML = '';
+  c.append(el('div', { class: 'in' }, el('div', { style: 'font-size:2.4rem' , text: '⚠️' }), el('h2', { text: 'Return to the assessment' }),
+    el('p', { html: text || 'The assessment must be written in full-screen mode.' }),
+    el('button', { class: 'btn or', type: 'button', text: 'Return to full screen', onclick: () => { (document.fullscreenEnabled ? document.documentElement.requestFullscreen() : Promise.resolve()).catch(() => {}).finally(() => { if (!document.fullscreenEnabled || document.fullscreenElement) hideExamCover(); }); } })));
+}
+function hideExamCover() { const c = $('#examcover'); if (c) c.remove(); }
+async function examSubmit(reason) {
+  const s = S.cur; if (!EXAM || !s || !s.exam || s.doc.submitted || EXAM.finishing) return;
+  EXAM.finishing = true; clearInterval(EXAM.timerId); if (EXAM.unwatch) EXAM.unwatch();
+  clearTimeout(s.timer); s.timer = null;
+  const aid = EXAM.aid, m = EXAM.meta, root = EXAM.root;
+  const d = s.doc; d.submitted = true; d.done = true; d.submitReason = reason; d.submittedAt = new Date().toISOString();
+  d.time = (d.time || 0) + Math.round((Date.now() - s.activeStart) / 1000); d.pct = computePct();
+  let ok = false;
+  for (let i = 0; i < 6 && !ok; i++) { try { await Backend.saveAssessResult(aid, d); ok = true; } catch (e) { console.warn(e); if (/permission/i.test(e.code || e.message)) break; await new Promise(r => setTimeout(r, 2500)); } }
+  AS.results[aid] = JSON.parse(JSON.stringify(d));
+  EXAM = null; S.cur = null; document.body.classList.remove('exam'); hideExamCover();
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  root.innerHTML = '';
+  root.append(el('div', { class: 'wrap' }, el('div', { class: 'card lockcard' }, el('div', { class: 'lockico', text: ok ? '✅' : '⚠️' }),
+    el('h2', { text: ok ? 'Your assessment has been submitted' : 'Your answers were saved up to the last autosave' }),
+    el('p', { text: (reason === 'manual' ? 'You submitted your work.' : 'Your work was submitted ' + REASON[reason] + '.') + (ok ? '' : ' The final save failed — tell your teacher.') }),
+    el('button', { class: 'btn', type: 'button', text: '← Assessments', onclick: () => go('#/assess') }))));
+  window.scrollTo(0, 0);
+}
+document.addEventListener('fullscreenchange', () => {
+  if (!EXAM || !S.cur || !S.cur.exam) return;
+  if (!document.fullscreenElement) { examViolation('left full screen'); if (EXAM) showExamCover(); } else hideExamCover();
+});
+document.addEventListener('visibilitychange', () => { if (EXAM && document.hidden) examViolation('switched to another tab or window'); });
+window.addEventListener('blur', () => { if (!EXAM) return; setTimeout(() => { if (EXAM && !document.hasFocus() && !document.hidden) examViolation('opened another window'); }, 1500); });
+
+// ---------- teacher: list, import, assign, open/close
+function asSlug(t) { return (String(t || 'assessment').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'assessment') + '-' + Math.random().toString(36).slice(2, 6); }
+function tAssessAdmin(w) {
+  const file = el('input', { type: 'file', accept: '.json,application/json', style: 'display:none' });
+  file.onchange = async () => {
+    const f = file.files[0]; if (!f) return; file.value = '';
+    try {
+      const j = JSON.parse(await f.text());
+      if (j.kind !== 'assessment' || !Array.isArray(j.sections)) throw new Error('This is not an assessment file.');
+      const size = JSON.stringify(j).length; if (size > 900000) throw new Error('The file is too large (' + Math.round(size / 1000) + ' KB, max 900 KB). Use smaller pictures.');
+      const aid = asSlug(j.id || j.title);
+      const meta = { title: j.title || 'Assessment', crit: j.crit || '', duration: +j.duration || 40, maxExits: +j.maxExits || 3, classes: j.classes || [], status: 'draft', createdAt: new Date().toISOString() };
+      await Backend.saveAssessment(aid, meta, j);
+      AS.content[aid] = j; toast('Imported: ' + meta.title);
+    } catch (e) { toast('Import failed: ' + (e.message || e)); }
+  };
+  w.append(el('div', { class: 'card' }, el('h2', { class: 'lx', text: 'Assessments' }),
+    el('p', { class: 'small', html: 'Import an assessment file (.json), choose the class(es), set the time and press <b>Open</b>. Students see it in their <b>Assessment</b> tab only while it is open. During the assessment: full screen is required, every exit is counted, the <b>3rd exit</b> and the <b>end of the time</b> submit the work automatically, and answers are saved every few seconds. Click <b>Monitor</b> to watch the class live.' }),
+    el('button', { class: 'btn', type: 'button', text: '⬆ Import assessment (JSON)', onclick: () => file.click() }), file));
+  const ids = Object.keys(AS.meta).sort((a, b) => asMs(AS.meta[b].createdAt) - asMs(AS.meta[a].createdAt));
+  if (!ids.length) w.append(el('div', { class: 'card small', text: 'No assessments yet.' }));
+  const allCls = [...new Set([...classes().filter(c => c !== '—'), ...ids.flatMap(id => AS.meta[id].classes || [])])].sort();
+  ids.forEach(aid => {
+    const m = AS.meta[aid];
+    const cls = new Set(m.classes || []);
+    const res = Object.values(AS.all).map(x => x[aid]).filter(Boolean);
+    const dur = el('input', { type: 'number', min: 5, max: 240, value: m.duration || 40, style: 'width:70px' });
+    const mx = el('input', { type: 'number', min: 1, max: 10, value: m.maxExits || 3, style: 'width:60px' });
+    const boxes = allCls.map(c => { const x = el('input', { type: 'checkbox' }); x.checked = cls.has(c); x.onchange = () => { if (x.checked) cls.add(c); else cls.delete(c); }; return el('label', { class: 'chk', style: 'display:inline-flex;margin-right:12px' }, x, el('span', { text: c })); });
+    const save = async (patch) => { try { await Backend.patchAssessMeta(aid, { classes: [...cls], duration: +dur.value || 40, maxExits: +mx.value || 3, ...(patch || {}) }); toast('Saved'); } catch (e) { toast('Error: ' + (e.code || e.message)); } };
+    const st = m.status || 'draft';
+    w.append(el('div', { class: 'card ascard' },
+      el('div', { class: 'ashd' }, el('h3', { text: m.title }), el('span', { class: 'tag b', text: 'Criterion ' + (m.crit || '') }),
+        el('span', { class: 'tag ' + (st === 'open' ? 'd' : st === 'closed' ? 'm' : ''), text: st === 'open' ? '● OPEN' : st === 'closed' ? 'Closed' : 'Draft (hidden)' }),
+        el('span', { class: 'small', text: `${res.filter(r => r.submitted).length} submitted · ${res.filter(r => r.startedAt && !r.submitted).length} writing` })),
+      el('div', { style: 'margin:8px 0' }, el('b', { text: 'Classes: ' }), boxes.length ? boxes : el('span', { class: 'small', text: 'add students first' })),
+      el('div', { style: 'display:flex;gap:16px;flex-wrap:wrap;align-items:center' }, el('label', null, 'Time (min) ', dur), el('label', null, 'Exits before auto-submit ', mx)),
+      el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-top:10px' },
+        st !== 'open' ? el('button', { class: 'btn or', type: 'button', text: '▶ Open for the chosen classes', onclick: () => { if (!cls.size) return toast('Choose at least one class.'); save({ status: 'open' }); } })
+          : el('button', { class: 'btn sec', type: 'button', text: '■ Close', onclick: async () => { if (await confirmBox('Close this assessment? Students who are still writing can no longer save. Answers saved so far are kept.', 'Close', 'Cancel')) save({ status: 'closed' }); } }),
+        el('button', { class: 'btn sec', type: 'button', text: 'Save settings', onclick: () => save() }),
+        el('button', { class: 'btn', type: 'button', text: '📊 Monitor', onclick: () => go('#/assess/' + aid) }),
+        el('button', { class: 'btn sec', type: 'button', text: '👁 Preview', onclick: () => go('#/assess/' + aid + '/preview') }),
+        el('button', { class: 'btn sec', type: 'button', text: '⬇ Download file', onclick: async () => { const c = AS.content[aid] || (AS.content[aid] = await Backend.getAssessment(aid)); download(aid + '.json', JSON.stringify(c, null, 1)); } }),
+        el('button', { class: 'btn sec', type: 'button', text: '🗑 Delete', onclick: async () => { if (await confirmBox(`Delete <b>${esc(m.title)}</b>? Students' answers are kept, but the task disappears.`, 'Delete', 'Cancel')) { await Backend.deleteAssessment(aid); toast('Deleted'); } } }))));
+  });
+}
+async function asPreview(w, aid) {
+  const m = AS.meta[aid]; if (!m) return w.append(el('div', { class: 'card', text: 'Not found.' }));
+  const c = AS.content[aid] || (AS.content[aid] = await Backend.getAssessment(aid));
+  S.cur = newSession('preview', {}, { noSave: true });
+  w.append(el('div', { class: 'box warn', html: '<b>Preview</b> — this is what students see after the instructions. Nothing you type here is saved.' }),
+    el('button', { class: 'btn sec', type: 'button', text: '← Assessments', onclick: () => go('#/assess') }));
+  w.append(el('div', { class: 'hero sa' }, el('h1', { text: m.title })));
+  renderExamContent(c, w);
+}
+function tAssessMonitor(w, aid) {
+  const m = AS.meta[aid]; if (!m) return w.append(el('div', { class: 'card', text: 'Not found.' }));
+  if (!AS.content[aid]) Backend.getAssessment(aid).then(c => { AS.content[aid] = c; }).catch(() => {});
+  const us = T.users.filter(u => (m.classes || []).includes(u.cls));
+  const R = uid => (AS.all[uid] || {})[aid];
+  const n = { sub: 0, wr: 0, no: 0 }; us.forEach(u => { const r = R(u.uid); if (r && r.submitted) n.sub++; else if (r && r.startedAt) n.wr++; else n.no++; });
+  w.append(el('div', { class: 'card' },
+    el('div', { class: 'ashd' }, el('button', { class: 'btn sec', type: 'button', text: '←', onclick: () => go('#/assess') }), el('h2', { class: 'lx', style: 'margin:0', text: m.title }),
+      el('span', { class: 'tag ' + (m.status === 'open' ? 'd' : ''), text: m.status === 'open' ? '● OPEN' : m.status || 'draft' }), el('span', { class: 'small', text: 'Classes: ' + (m.classes || []).join(', ') + ` · ${m.duration || 40} min · ${m.maxExits || 3} exits` })),
+    el('div', { style: 'margin-top:8px' }, el('b', { text: `Submitted ${n.sub} · Writing ${n.wr} · Not started ${n.no}` }), el('span', { class: 'small', text: '  · updates live · green dot = saved in the last minute' })),
+    el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-top:8px' },
+      m.status === 'open' ? el('button', { class: 'btn sec', type: 'button', text: '■ Close assessment', onclick: async () => { if (await confirmBox('Close now? Students who are still writing can no longer save.', 'Close', 'Cancel')) Backend.patchAssessMeta(aid, { status: 'closed' }); } })
+        : el('button', { class: 'btn or', type: 'button', text: '▶ Open', onclick: () => Backend.patchAssessMeta(aid, { status: 'open' }) }),
+      el('button', { class: 'btn sec', type: 'button', text: '⬇ Download answers (JSON)', onclick: () => download(`answers_${aid}.json`, JSON.stringify({ kind: 'assess-answers', aid, meta: m, exported: new Date().toISOString(), students: us.map(u => ({ uid: u.uid, name: u.name, cls: u.cls, doc: R(u.uid) || null })) }, null, 1)) }))));
+  const t = el('table', { class: 'list asmon' }, el('tr', null, ['Student', 'Class', 'Status', 'Started', 'Time left / used', 'Exits', 'Filled', 'Last save', 'Level', ''].map(h => el('th', { text: h }))));
+  us.forEach(u => {
+    const r = R(u.uid), fb = (T.feedback[u.uid] || {})[asKey(aid)] || {};
+    const live = r && !r.submitted && Date.now() - asMs(r.updated) < 60000;
+    const status = !r || !r.startedAt ? el('span', { class: 'small', text: 'not started' }) : r.submitted ? el('span', { class: 'tag ' + (r.submitReason === 'manual' ? 'd' : r.submitReason === 'exits' ? 'm' : 'f'), text: r.submitReason === 'manual' ? 'Submitted' : r.submitReason === 'time' ? 'Auto: time' : r.submitReason === 'exits' ? 'Auto: 3 exits' : 'Auto: closed' }) : el('span', { class: 'tag f', text: 'Writing' });
+    const exits = r ? el('span', { class: (r.exits || 0) ? 'bad' : '', title: (r.exitLog || []).map(e => new Date(e.t).toLocaleTimeString() + ' — ' + e.k).join('\n') || 'no exits', text: `${r.exits || 0} / ${m.maxExits || 3}` }) : '—';
+    const tl = !r || !r.startedAt ? '—' : r.submitted ? fmtSecs(r.time || 0) + ' used' : fmtClock(asRemaining(r, m)) + ' left';
+    const acts = el('div', { style: 'display:flex;gap:4px;flex-wrap:wrap' },
+      r ? el('button', { class: 'btn sec sm', type: 'button', text: 'View / mark', onclick: () => asViewModal(u, aid) }) : null,
+      r && !r.submitted ? el('button', { class: 'btn sec sm', type: 'button', text: '+5 min', onclick: () => Backend.teacherPatchAssessResult(u.uid, aid, { extraMin: (r.extraMin || 0) + 5 }).then(() => toast('+5 min for ' + u.name)) }) : null,
+      r && r.submitted ? el('button', { class: 'btn sec sm', type: 'button', text: 'Reopen 10 min', onclick: async () => { if (await confirmBox(`Reopen for <b>${esc(u.name)}</b> with 10 minutes and the exit counter set to 0? Answers are kept.`, 'Reopen', 'Cancel')) Backend.teacherPatchAssessResult(u.uid, aid, { submitted: false, done: false, submitReason: null, exits: 0, reopenAt: new Date().toISOString(), reopenSeen: false, reopenMin: 10, extraMin: 0 }); } }) : null,
+      r ? el('button', { class: 'btn sec sm', type: 'button', text: 'Reset', title: 'delete this student’s attempt', onclick: async () => { if (await confirmBox(`Delete the attempt of <b>${esc(u.name)}</b> completely? They can start again from the beginning.`, 'Delete attempt', 'Cancel')) Backend.deleteAssessResult(u.uid, aid); } }) : null);
+    t.append(el('tr', null, el('td', null, live ? el('span', { class: 'online' }) : null, el('b', { text: u.name || u.email })), el('td', { text: u.cls }), el('td', null, status),
+      el('td', { text: r ? asTime(r.startedAt) : '' }), el('td', { text: tl }), el('td', null, exits), el('td', { text: r ? (r.pct || 0) + '%' : '' }), el('td', { text: r ? asTime(r.updated) : '' }), el('td', { text: fb.level || '' }), el('td', null, acts)));
+  });
+  w.append(el('div', { class: 'gridwrap' }, t));
+  if (!us.length) w.append(el('p', { class: 'small', text: 'No students in the chosen classes.' }));
+}
+async function asViewModal(u, aid) {
+  const m = AS.meta[aid]; const r = (AS.all[u.uid] || {})[aid] || {}; const fb = (T.feedback[u.uid] || {})[asKey(aid)] || {};
+  const c = AS.content[aid] || (AS.content[aid] = await Backend.getAssessment(aid));
+  const body = el('div', { class: 'mb' });
+  const modal = el('div', { class: 'modal' }, el('div', { class: 'inner' },
+    el('div', { class: 'mh' }, el('h3', { text: `${u.name} · ${m.title}` }), el('button', { class: 'btn sec', type: 'button', text: 'Close', onclick: () => { modal.remove(); S.cur = null; asRefresh(); } })), body));
+  document.body.append(modal);
+  const lvl = el('select', { style: 'max-width:150px' }, el('option', { value: '', text: '— level —' }), ['0', '1', '2', '3', '4', '5', '6', '7', '8'].map(v => el('option', { value: v, text: v, selected: String(fb.level) === v })));
+  const com = el('textarea', { rows: 3, placeholder: 'Feedback for the student (shown in their Assessment tab)' }); com.value = fb.comment || '';
+  body.append(el('div', { class: 'card' },
+    el('div', null, el('b', { text: 'Status: ' }), r.submitted ? `submitted ${REASON[r.submitReason] || ''} at ${asTime(r.submittedAt)}` : r.startedAt ? 'still writing' : 'not started', ` · ${r.pct || 0}% filled · ${fmtSecs(r.time || 0)} on task`),
+    el('div', null, el('b', { text: 'Exits: ' }), `${r.exits || 0} / ${m.maxExits || 3}`),
+    (r.exitLog || []).length ? el('table', { class: 'list' }, el('tr', null, el('th', { text: 'When' }), el('th', { text: 'What' })), r.exitLog.map(e => el('tr', null, el('td', { text: new Date(e.t).toLocaleString() }), el('td', { text: e.k })))) : null,
+    el('div', { class: 'lbl', style: 'margin-top:12px', text: 'Achievement level and feedback' }), el('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;align-items:flex-start' }, lvl, com),
+    el('button', { class: 'btn', type: 'button', style: 'margin-top:8px', text: 'Save feedback', onclick: async () => { try { await Backend.setFeedback(u.uid, asKey(aid), { level: lvl.value, comment: com.value }); toast('Feedback saved'); } catch (e) { toast('Error: ' + (e.code || e.message)); } } })));
+  const view = el('div'); body.append(view);
+  S.cur = newSession(asKey(aid), r, { ro: true, noSave: true });
+  renderExamContent(c, view);
+}
+let _asRefreshTimer = null;
+function asRefresh() {
+  if (!location.hash.startsWith('#/assess') || EXAM) return;
+  if (document.querySelector('.modal')) return;
+  if (S.user && !S.user.isTeacher && S.cur) return;
+  if (/\/preview$/.test(location.hash)) return;
+  clearTimeout(_asRefreshTimer); _asRefreshTimer = setTimeout(() => { const mm = location.hash.match(/^#\/assess(?:\/([\w-]+))?(?:\/(preview))?/); renderAssess($('#main'), mm && mm[1], mm && mm[2]); }, 200);
+}
+setInterval(() => { if (S.user && S.user.isTeacher && /^#\/assess\/[\w-]+$/.test(location.hash)) asRefresh(); }, 15000);
+
+
 function renderShell(app) {
   app.innerHTML = '';
   const total = Math.round(COURSE.course.reduce((a, L) => { const d = S.progress[L.n]; return a + (d ? ((d.done || d.submitted) ? 100 : d.pct || 0) : 0); }, 0) / 30);
@@ -1697,6 +2118,7 @@ function renderShell(app) {
     el('span', { class: 'who', text: S.user.name + (S.user.isTeacher ? ' (teacher)' : '') }),
     S.user.isTeacher ? el('button', { type: 'button', text: 'Dashboard', onclick: () => go('#/teacher') }) : null,
     el('button', { type: 'button', text: S.user.isTeacher ? 'Lessons' : 'My lessons', onclick: () => go('#/home') }),
+    el('button', { type: 'button', text: 'Assessment', class: location.hash.startsWith('#/assess') ? 'on' : '', onclick: () => go('#/assess') }),
     el('button', { type: 'button', text: 'Trainer', title: 'DSA Playground: practise data structures, sorting and searching', onclick: () => go('#/trainer') }),
     Backend.mode === 'firebase' && S.user.isTeacher ? el('button', { type: 'button', text: 'Account', onclick: () => go('#/account') }) : null,
     el('button', { type: 'button', text: 'Log out', onclick: async () => { if (S.cur) await saveNow(); history.replaceState(null, '', location.pathname); Backend.logout(); } }));
@@ -1706,6 +2128,7 @@ function renderShell(app) {
 function go(h) { if (location.hash === h) route(); else location.hash = h; }
 async function route() {
   if (!S.user) return;
+  if (EXAM) { if (location.hash !== '#/assess/' + EXAM.aid) history.replaceState(null, '', '#/assess/' + EXAM.aid); return; }
   if (S.cur && S.cur.dirty && !S.cur.ro) await saveNow();
   const app = $('#app');
   renderShell(app);
@@ -1716,6 +2139,7 @@ async function route() {
   else if (h.startsWith('#/teacher') && S.user.isTeacher) renderTeacher(main);
   else if (h.startsWith('#/account') && S.user.isTeacher) renderAccount(main);
   else if ((m = h.match(/^#\/trainer(?:\/([a-z]+))?/))) renderTrainer(main, m[1]);
+  else if ((m = h.match(/^#\/assess(?:\/([\w-]+))?(?:\/(preview))?/))) { if (!S.user.isTeacher && !m[1]) { try { AS.results = await Backend.loadMyAssessResults(); } catch (e) { console.warn(e); } } renderAssess(main, m[1], m[2]); }
   else renderHome(main);
   if (!h.startsWith('#/lesson')) Backend.heartbeat(null);
 }
@@ -1729,7 +2153,7 @@ async function boot() {
   Backend.onAuth(async u => {
     S.unsub.forEach(f => f && f()); S.unsub = [];
     T.unsub.forEach(f => f && f()); T.unsub = [];
-    S.user = u; S.cur = null;
+    S.user = u; S.cur = null; EXAM = null; document.body.classList.remove('exam');
     if (!u) { renderLogin(app); return; }
     app.innerHTML = '<div class="login"><div class="box"><span class="spinner"></span> Loading your work…</div></div>';
     try { S.progress = await Backend.loadMyProgress(); } catch (e) { console.error(e); S.progress = {}; }
@@ -1740,6 +2164,11 @@ async function boot() {
       if (!first && !S.cur) route();
     }));
     S.unsub.push(Backend.watchMyFeedback(f => { S.feedback = f || {}; if (!first && !S.cur) route(); }));
+    S.unsub.push(Backend.watchAssessMeta(mm => {
+      AS.meta = mm || {};
+      if (EXAM) { const x = AS.meta[EXAM.aid]; if (!x || x.status !== 'open') examSubmit('closed'); else EXAM.meta = { ...EXAM.meta, ...x }; return; }
+      if (!first) asRefresh();
+    }));
     if (u.isTeacher) teacherStart();
     first = false;
     route();
