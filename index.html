@@ -416,7 +416,7 @@ function DemoBackend() {
     async setPassword(u, oldPw, newPw) { await this.storePassword(u.uid, u.email, newPw); },
     // assessments (demo)
     watchAssessMeta(cb) { const f = () => cb(JSON.parse(JSON.stringify(load().assessMeta || {}))); f(); return changed.on(f); },
-    async getAssessment(aid) { const d = load(); const m = (d.assessMeta || {})[aid]; if (!m) return null; if (!me.isTeacher && !(m.status === 'open' && (m.classes || []).includes(me.cls))) throw new Error('permission-denied'); return JSON.parse(JSON.stringify((d.assessments || {})[aid] || null)); },
+    async getAssessment(aid) { const d = load(); const m = (d.assessMeta || {})[aid]; if (!m) return null; if (!me.isTeacher && !(m.status === 'open' && (m.classes || []).includes(me.cls)) && !(((d.assessResults || {})[me.uid] || {})[aid])) throw new Error('permission-denied'); return JSON.parse(JSON.stringify((d.assessments || {})[aid] || null)); },
     async saveAssessment(aid, meta, content) { const d = load(); (d.assessMeta = d.assessMeta || {})[aid] = meta; (d.assessments = d.assessments || {})[aid] = content; persist(); changed.emit(); },
     async patchAssessMeta(aid, patch) { const d = load(); d.assessMeta[aid] = { ...d.assessMeta[aid], ...patch }; persist(); changed.emit(); },
     async deleteAssessment(aid) { const d = load(); delete d.assessMeta[aid]; delete d.assessments[aid]; persist(); changed.emit(); },
@@ -425,7 +425,7 @@ function DemoBackend() {
     async saveAssessResult(aid, doc) {
       const d = load(); const m = (d.assessMeta || {})[aid]; const R = (d.assessResults = d.assessResults || {}); R[me.uid] = R[me.uid] || {};
       const old = R[me.uid][aid];
-      if (!m || m.status !== 'open' || (old && old.submitted)) { const e = new Error('permission-denied'); e.code = 'permission-denied'; throw e; }
+      if (!m || (m.status !== 'open' && m.status !== 'paused') || (old && old.submitted)) { const e = new Error('permission-denied'); e.code = 'permission-denied'; throw e; }
       R[me.uid][aid] = JSON.parse(JSON.stringify({ ...doc, updated: new Date().toISOString() })); persist(); changed.emit();
     },
     watchMyAssessResult(aid, cb) { const f = () => { const r = ((load().assessResults || {})[me.uid] || {})[aid]; cb(r ? JSON.parse(JSON.stringify(r)) : null); }; f(); return changed.on(f); },
@@ -1885,6 +1885,10 @@ function asTotalSecs(doc, m) {
 }
 function asRemaining(doc, m) {
   if (!doc || !doc.startedAt) return asTotalSecs(doc, m);
+  if (!doc.reopenAt && (doc.usedSec !== undefined || doc.segStart !== undefined)) {
+    const run = doc.segStart ? (Date.now() - new Date(doc.segStart).getTime()) / 1000 : 0;
+    return Math.max(0, Math.round(asTotalSecs(doc, m) - (doc.usedSec || 0) - run));
+  }
   const from = new Date(doc.reopenAt || doc.startedAt).getTime();
   return Math.max(0, Math.round(asTotalSecs(doc, m) - (Date.now() - from) / 1000));
 }
@@ -1925,7 +1929,7 @@ function openDataFor() {
 }
 function showDataOverlay(content) {
   let o = $('#dataview'); if (o) o.remove();
-  o = el('div', { id: 'dataview' }, el('div', { class: 'dvin' }, el('button', { class: 'btn sec dvclose', type: 'button', text: '✕ Close the data', onclick: () => o.remove() }), content));
+  o = el('div', { id: 'dataview' }, el('div', { class: 'dvin' }, el('button', { class: 'btn sec dvclose', type: 'button', text: '✕ Close', onclick: () => o.remove() }), content));
   o.addEventListener('copy', e => e.preventDefault()); o.addEventListener('contextmenu', e => e.preventDefault());
   document.body.append(o);
 }
@@ -1965,6 +1969,35 @@ function openData(d) {
   draw(); showDataOverlay(box);
 }
 
+// ---------- read-only view of the student's own earlier assessment (e.g. Criterion B) inside the overlay
+async function openRefWork(crit) {
+  const box = el('div', null, el('h2', { text: `My Criterion ${crit} work` }), el('p', { class: 'small', text: 'Read-only. This is the work you submitted. It opens on this page, so you stay in full screen.' }));
+  showDataOverlay(box);
+  const wait = el('p', { html: '<span class="spinner"></span> Loading…' }); box.append(wait);
+  let mine = {};
+  try { mine = await Backend.loadMyAssessResults(); } catch (e) { console.warn(e); }
+  const ids = Object.keys(AS.meta).filter(id => AS.meta[id].crit === crit && mine[id] && mine[id].startedAt)
+    .sort((a, b) => asMs(AS.meta[b].createdAt) - asMs(AS.meta[a].createdAt));
+  wait.remove();
+  if (!ids.length) { box.append(el('div', { class: 'box warn', text: `No Criterion ${crit} work was found for your account. Tell your teacher.` })); return; }
+  const tabs = el('div', { class: 'choice' }), view = el('div');
+  if (ids.length > 1) box.append(tabs); box.append(view);
+  const show = async id => {
+    tabs.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.id === id));
+    view.innerHTML = '<p><span class="spinner"></span> Loading…</p>';
+    let c; try { c = AS.content[id] || (AS.content[id] = await Backend.getAssessment(id)); } catch (e) { console.warn(e); }
+    view.innerHTML = '';
+    if (!c) { view.append(el('div', { class: 'box warn', text: 'This work cannot be opened. Tell your teacher.' })); return; }
+    const keepCur = S.cur, keepData = AS_DATA;
+    try {
+      S.cur = newSession(asKey(id), mine[id], { ro: true, noSave: true });
+      view.append(el('h3', { text: AS.meta[id].title }));
+      renderExamContent({ ...c, blocks: (c.blocks || []).filter(b => !/command terms|how your work is assessed|^grade 10/i.test(b.label || '')) }, view);
+    } finally { S.cur = keepCur; AS_DATA = keepData; if (S.cur) updatePct(); }
+  };
+  ids.forEach(id => tabs.append(el('button', { type: 'button', text: AS.meta[id].title, 'data-id': id, onclick: () => show(id) })));
+  show(ids[0]);
+}
 function msBox(ms) {
   return el('div', { class: 'msbox' }, el('div', { class: 'lbl', text: 'Mark scheme' }), el('ul', null, ms.map(t => el('li', { html: t }))));
 }
@@ -1996,11 +2029,11 @@ function renderAssess(root, aid, mode) {
   if (S.user.isTeacher) { if (aid && mode === 'preview') return asPreview(w, aid); if (aid) return tAssessMonitor(w, aid); return tAssessAdmin(w); }
   if (aid) return openExam(root, aid);
   w.append(el('div', { class: 'hello' }, el('h1', { text: 'Assessments' }), el('p', { class: 'small', text: 'Assessments your teacher has opened for your class. Read the rules carefully before you start.' })));
-  const ids = Object.keys(AS.meta).filter(id => asForMe(AS.meta[id]) && (AS.meta[id].status === 'open' || AS.results[id]));
+  const ids = Object.keys(AS.meta).filter(id => asForMe(AS.meta[id]) && (AS.meta[id].status === 'open' || AS.meta[id].status === 'paused' || AS.results[id]));
   if (!ids.length) w.append(el('div', { class: 'card', text: 'There is no assessment for your class at the moment.' }));
   ids.sort((a, b) => asMs(AS.meta[b].createdAt) - asMs(AS.meta[a].createdAt)).forEach(id => {
     const m = AS.meta[id], r = AS.results[id], fb = S.feedback[asKey(id)];
-    const st = !r || !r.startedAt ? 'Not started' : r.submitted ? 'Submitted — ' + (REASON[r.submitReason] || '') : `In progress · about ${Math.ceil(asRemaining(r, m) / 60)} min left`;
+    const st = (m.status === 'paused' && !(r && r.submitted) ? '⏸ Paused by your teacher — continue in the next lesson. ' : '') + (!r || !r.startedAt ? 'Not started' : r.submitted ? 'Submitted — ' + (REASON[r.submitReason] || '') : `In progress · about ${Math.ceil(asRemaining(r, m) / 60)} min left`);
     const canWrite = m.status === 'open' && !(r && r.submitted);
     w.append(el('div', { class: 'card ascard' },
       el('div', { class: 'ashd' }, el('h3', { text: m.title }), el('span', { class: 'tag b', text: 'Criterion ' + (m.crit || '') }), el('span', { class: 'tag', text: (m.duration || 40) + ' min' })),
@@ -2022,10 +2055,11 @@ async function openExam(root, aid) {
   if (!content) return msg('This assessment is not open at the moment.');
   try { doc = await Backend.loadMyAssessResult(aid); } catch (e) { doc = AS.results[aid] || null; }
   if (doc) AS.results[aid] = doc;
-  if (doc && doc.startedAt && !doc.submitted && asRemaining(doc, m) <= 0 && m.status === 'open') {
+  if (doc && doc.startedAt && !doc.submitted && !doc.paused && asRemaining(doc, m) <= 0 && m.status === 'open') {
     doc.submitted = true; doc.done = true; doc.submitReason = 'time'; doc.submittedAt = new Date().toISOString();
     try { await Backend.saveAssessResult(aid, doc); } catch (e) { console.warn(e); }
   }
+  if (m.status === 'paused' && !(doc && doc.submitted)) return msg('Your teacher has paused this assessment. Your answers are saved. You can continue when your teacher opens it again.');
   if ((doc && doc.submitted) || m.status !== 'open') return examReadOnly(root, aid, m, content, doc);
   examIntro(root, aid, m, content, doc);
 }
@@ -2046,19 +2080,21 @@ function examReadOnly(root, aid, m, content, doc) {
 function examIntro(root, aid, m, content, doc) {
   root.innerHTML = '';
   const reopened = !!(doc && doc.reopenAt && !doc.reopenSeen);
-  const resume = !!(doc && doc.startedAt) && !reopened;
+  const wasPaused = !!(doc && doc.paused && !reopened);
+  const resume = !!(doc && doc.startedAt) && !reopened && !wasPaused;
   const max = m.maxExits || 3;
   const w = el('div', { class: 'wrap' }); root.append(w);
   w.append(el('div', { class: 'hero sa' }, el('div', { class: 'pills' }, el('span', { text: 'Assessment' }), el('span', { text: 'Criterion ' + (m.crit || '') }), el('span', { text: (m.duration || 40) + ' minutes' })), el('h1', { text: m.title })));
   const ok = el('input', { type: 'checkbox' });
-  const startBtn = el('button', { class: 'btn or', type: 'button', text: resume || reopened ? 'Continue the assessment' : 'Start the assessment', disabled: true });
+  const startBtn = el('button', { class: 'btn or', type: 'button', text: resume || reopened || wasPaused ? 'Continue the assessment' : 'Start the assessment', disabled: true });
   ok.onchange = () => { startBtn.disabled = !ok.checked; };
   w.append(el('div', { class: 'card rules' },
     el('h2', { class: 'lx', text: resume ? 'You left the assessment' : 'Instructions — read before you start' }),
+    wasPaused ? el('div', { class: 'box key', html: `Your teacher paused the assessment at the end of the last lesson. Your answers are saved and the paused time was not counted. Time left: <b>${fmtClock(asRemaining(doc, m))}</b>.` }) : null,
     reopened ? el('div', { class: 'box key', html: `Your teacher reopened the assessment for you: you have <b>${(doc.reopenMin || 10) + (doc.extraMin || 0)} minutes</b> from the moment you press Continue, and the exit counter starts from 0. Your answers are kept.` }) : null,
     resume ? el('div', { class: 'box warn', html: `You closed or reloaded the page during the assessment. This counts as <b>leaving full screen</b> (exit ${Math.min((doc.exits || 0) + 1, max)} of ${max}). Your answers are saved. Time left: <b>${fmtClock(asRemaining(doc, m))}</b>.` }) : null,
     el('ol', null,
-      el('li', { html: `You have <b>${m.duration || 40} minutes</b>. The timer starts when you press <b>Start</b> and does not stop, even if you close the page.` }),
+      el('li', { html: `You have <b>${m.duration || 40} minutes</b>. The timer starts when you press <b>Start</b> and does not stop, even if you close the page. Only your teacher can pause it (e.g. at the end of a lesson).` }),
       el('li', { html: 'The assessment opens in <b>full-screen mode</b>. Stay in full screen until you submit. Do not open other tabs, windows or programs.' }),
       el('li', { html: `Leaving full screen, switching to another tab or window, or closing / reloading the page is counted. After the 1st and 2nd time you get a warning. <b>The ${max === 3 ? '3rd' : max + 'th'} time your work is submitted automatically.</b>` }),
       el('li', { html: 'Your answers are <b>saved automatically</b> every few seconds. When the time runs out, your saved answers are <b>submitted automatically</b>.' }),
@@ -2080,7 +2116,14 @@ function startExam(root, aid, m, content, doc, resume) {
   S.cur = newSession(asKey(aid), doc || {}, {});
   const s = S.cur; s.exam = true; s.saveFn = d => Backend.saveAssessResult(aid, d);
   const d = s.doc;
-  if (!d.startedAt) { d.startedAt = new Date().toISOString(); d.name = S.user.name; d.cls = S.user.cls; d.email = S.user.email; }
+  const nowIso = new Date().toISOString();
+  if (!d.startedAt) { d.startedAt = nowIso; d.name = S.user.name; d.cls = S.user.cls; d.email = S.user.email; }
+  if (!d.reopenAt) {
+    if (d.usedSec === undefined && d.segStart === undefined && d.startedAt !== nowIso) d.usedSec = Math.round((Date.now() - new Date(d.startedAt).getTime()) / 1000);   // attempt started with an older version
+    d.usedSec = d.usedSec || 0;
+    if (!d.segStart) d.segStart = nowIso;   // a new segment (first start, or after a pause)
+  }
+  d.paused = false;
   d.exits = d.exits || 0; d.exitLog = d.exitLog || [];
   EXAM = { aid, meta: m, content, root, lastViol: 0, warned5: false };
   document.body.classList.add('exam');
@@ -2089,6 +2132,7 @@ function startExam(root, aid, m, content, doc, resume) {
   const warn = el('span', { class: 'xwarn', id: 'exwarn' });
   const bar = el('div', { class: 'exambar' }, el('b', { text: m.title }), el('span', { style: 'flex:1' }), clock, warn, el('span', { id: 'saved', class: 'saved', style: 'color:#cfd6e6' }),
     content.datasets ? el('button', { class: 'btn databtn', type: 'button', text: '📊 Data', onclick: openDataFor }) : null,
+    content.refCrit ? el('button', { class: 'btn databtn', type: 'button', text: `📄 My Criterion ${content.refCrit} work`, onclick: () => openRefWork(content.refCrit) }) : null,
     el('button', { class: 'btn or', type: 'button', text: 'Submit', onclick: async () => {
       const p = computePct();
       if (await confirmBox(`Submit now? Your work is <b>${p}%</b> complete. After submitting you cannot change your answers.`, 'Submit', 'Not yet')) examSubmit('manual');
@@ -2162,14 +2206,43 @@ async function examSubmit(reason) {
     el('button', { class: 'btn', type: 'button', text: '← Assessments', onclick: () => go('#/assess') }))));
   window.scrollTo(0, 0);
 }
+async function examPause() {
+  const s = S.cur; if (!EXAM || !s || !s.exam || s.doc.submitted || EXAM.finishing) return;
+  EXAM.finishing = true; clearInterval(EXAM.timerId); if (EXAM.unwatch) EXAM.unwatch();
+  clearTimeout(s.timer); s.timer = null;
+  const aid = EXAM.aid, root = EXAM.root, d = s.doc;
+  if (d.segStart) { d.usedSec = (d.usedSec || 0) + Math.round((Date.now() - new Date(d.segStart).getTime()) / 1000); d.segStart = null; }
+  d.paused = true; d.time = (d.time || 0) + Math.round((Date.now() - s.activeStart) / 1000); d.pct = computePct();
+  let ok = false; try { await Backend.saveAssessResult(aid, d); ok = true; } catch (e) { console.warn(e); }
+  AS.results[aid] = JSON.parse(JSON.stringify(d));
+  EXAM = null; S.cur = null; document.body.classList.remove('exam'); hideExamCover(); { const dv = $('#dataview'); if (dv) dv.remove(); }
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  root.innerHTML = '';
+  root.append(el('div', { class: 'wrap' }, el('div', { class: 'card lockcard' }, el('div', { class: 'lockico', text: '⏸' }),
+    el('h2', { text: 'Your teacher paused the assessment' }),
+    el('p', { text: 'Your answers are saved' + (ok ? '' : ' up to the last autosave') + '. The time is stopped. You will continue in the next lesson when your teacher opens it again.' }),
+    el('button', { class: 'btn', type: 'button', text: '← Assessments', onclick: () => go('#/assess') }))));
+  window.scrollTo(0, 0);
+}
 document.addEventListener('fullscreenchange', () => {
-  if (!EXAM || !S.cur || !S.cur.exam) return;
+  if (!EXAM || !S.cur || !S.cur.exam || EXAM.finishing) return;
   if (!document.fullscreenElement) { examViolation('left full screen'); if (EXAM) showExamCover(); } else hideExamCover();
 });
 document.addEventListener('visibilitychange', () => { if (EXAM && document.hidden) examViolation('switched to another tab or window'); });
 window.addEventListener('blur', () => { if (!EXAM) return; setTimeout(() => { if (EXAM && !document.hasFocus() && !document.hidden) examViolation('opened another window'); }, 1500); });
 
 // ---------- teacher: list, import, assign, open/close
+async function asSetPaused(aid, pause) {
+  if (pause) {
+    const now = Date.now();
+    await Backend.patchAssessMeta(aid, { status: 'paused' });
+    const jobs = [];
+    Object.entries(AS.all).forEach(([uid, x]) => { const r = x[aid]; if (r && r.startedAt && !r.submitted && !r.paused) {
+      const used = (r.usedSec || 0) + (r.segStart ? Math.round((now - new Date(r.segStart).getTime()) / 1000) : 0);
+      jobs.push(Backend.teacherPatchAssessResult(uid, aid, { paused: true, segStart: null, usedSec: used })); } });
+    await Promise.all(jobs); toast('Paused. The time is stopped for every student. Press “Continue” in the next lesson.', 6000);
+  } else { await Backend.patchAssessMeta(aid, { status: 'open' }); toast('Open again — students press “Continue”.'); }
+}
 function asSlug(t) { return (String(t || 'assessment').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'assessment') + '-' + Math.random().toString(36).slice(2, 6); }
 function tAssessAdmin(w) {
   const file = el('input', { type: 'file', accept: '.json,application/json', style: 'display:none' });
@@ -2202,12 +2275,14 @@ function tAssessAdmin(w) {
     const st = m.status || 'draft';
     w.append(el('div', { class: 'card ascard' },
       el('div', { class: 'ashd' }, el('h3', { text: m.title }), el('span', { class: 'tag b', text: 'Criterion ' + (m.crit || '') }),
-        el('span', { class: 'tag ' + (st === 'open' ? 'd' : st === 'closed' ? 'm' : ''), text: st === 'open' ? '● OPEN' : st === 'closed' ? 'Closed' : 'Draft (hidden)' }),
+        el('span', { class: 'tag ' + (st === 'open' ? 'd' : st === 'closed' ? 'm' : st === 'paused' ? 'f' : ''), text: st === 'open' ? '● OPEN' : st === 'closed' ? 'Closed' : st === 'paused' ? '⏸ PAUSED' : 'Draft (hidden)' }),
         el('span', { class: 'small', text: `${res.filter(r => r.submitted).length} submitted · ${res.filter(r => r.startedAt && !r.submitted).length} writing` })),
       el('div', { style: 'margin:8px 0' }, el('b', { text: 'Classes: ' }), boxes.length ? boxes : el('span', { class: 'small', text: 'add students first' })),
       el('div', { style: 'display:flex;gap:16px;flex-wrap:wrap;align-items:center' }, el('label', null, 'Time (min) ', dur), el('label', null, 'Exits before auto-submit ', mx)),
       el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-top:10px' },
-        st !== 'open' ? el('button', { class: 'btn or', type: 'button', text: '▶ Open for the chosen classes', onclick: () => { if (!cls.size) return toast('Choose at least one class.'); save({ status: 'open' }); } })
+        st === 'open' ? el('button', { class: 'btn sec', type: 'button', text: '⏸ Pause (end of lesson)', title: 'Stops the time for everybody and saves; continue in the next lesson', onclick: async () => { if (await confirmBox('Pause the assessment for everybody? Answers are saved, the time stops, and students continue when you press “Continue”.', 'Pause', 'Cancel')) asSetPaused(aid, true); } }) : null,
+        st === 'paused' ? el('button', { class: 'btn or', type: 'button', text: '▶ Continue (open again)', onclick: () => asSetPaused(aid, false) }) : null,
+        st !== 'open' && st !== 'paused' ? el('button', { class: 'btn or', type: 'button', text: '▶ Open for the chosen classes', onclick: () => { if (!cls.size) return toast('Choose at least one class.'); save({ status: 'open' }); } })
           : el('button', { class: 'btn sec', type: 'button', text: '■ Close', onclick: async () => { if (await confirmBox('Close this assessment? Students who are still writing can no longer save. Answers saved so far are kept.', 'Close', 'Cancel')) save({ status: 'closed' }); } }),
         el('button', { class: 'btn sec', type: 'button', text: 'Save settings', onclick: () => save() }),
         el('button', { class: 'btn', type: 'button', text: '📊 Monitor', onclick: () => go('#/assess/' + aid) }),
@@ -2233,17 +2308,19 @@ function tAssessMonitor(w, aid) {
   const n = { sub: 0, wr: 0, no: 0 }; us.forEach(u => { const r = R(u.uid); if (r && r.submitted) n.sub++; else if (r && r.startedAt) n.wr++; else n.no++; });
   w.append(el('div', { class: 'card' },
     el('div', { class: 'ashd' }, el('button', { class: 'btn sec', type: 'button', text: '←', onclick: () => go('#/assess') }), el('h2', { class: 'lx', style: 'margin:0', text: m.title }),
-      el('span', { class: 'tag ' + (m.status === 'open' ? 'd' : ''), text: m.status === 'open' ? '● OPEN' : m.status || 'draft' }), el('span', { class: 'small', text: 'Classes: ' + (m.classes || []).join(', ') + ` · ${m.duration || 40} min · ${m.maxExits || 3} exits` })),
+      el('span', { class: 'tag ' + (m.status === 'open' ? 'd' : m.status === 'paused' ? 'f' : ''), text: m.status === 'open' ? '● OPEN' : m.status === 'paused' ? '⏸ PAUSED' : m.status || 'draft' }), el('span', { class: 'small', text: 'Classes: ' + (m.classes || []).join(', ') + ` · ${m.duration || 40} min · ${m.maxExits || 3} exits` })),
     el('div', { style: 'margin-top:8px' }, el('b', { text: `Submitted ${n.sub} · Writing ${n.wr} · Not started ${n.no}` }), el('span', { class: 'small', text: '  · updates live · green dot = saved in the last minute' })),
     el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-top:8px' },
-      m.status === 'open' ? el('button', { class: 'btn sec', type: 'button', text: '■ Close assessment', onclick: async () => { if (await confirmBox('Close now? Students who are still writing can no longer save.', 'Close', 'Cancel')) Backend.patchAssessMeta(aid, { status: 'closed' }); } })
+      m.status === 'open' ? el('button', { class: 'btn sec', type: 'button', text: '⏸ Pause (end of lesson)', onclick: async () => { if (await confirmBox('Pause for everybody? Answers are saved and the time stops until you press “Continue”.', 'Pause', 'Cancel')) asSetPaused(aid, true); } }) : null,
+      m.status === 'paused' ? el('button', { class: 'btn or', type: 'button', text: '▶ Continue (open again)', onclick: () => asSetPaused(aid, false) }) : null,
+      m.status === 'open' || m.status === 'paused' ? el('button', { class: 'btn sec', type: 'button', text: '■ Close assessment', onclick: async () => { if (await confirmBox('Close now? Students who are still writing can no longer save.', 'Close', 'Cancel')) Backend.patchAssessMeta(aid, { status: 'closed' }); } })
         : el('button', { class: 'btn or', type: 'button', text: '▶ Open', onclick: () => Backend.patchAssessMeta(aid, { status: 'open' }) }),
       el('button', { class: 'btn sec', type: 'button', text: '⬇ Download answers (JSON)', onclick: () => download(`answers_${aid}.json`, JSON.stringify({ kind: 'assess-answers', aid, meta: m, exported: new Date().toISOString(), students: us.map(u => ({ uid: u.uid, name: u.name, cls: u.cls, doc: R(u.uid) || null })) }, null, 1)) }))));
   const t = el('table', { class: 'list asmon' }, el('tr', null, ['Student', 'Class', 'Status', 'Started', 'Time left / used', 'Exits', 'Filled', 'Last save', 'Level', ''].map(h => el('th', { text: h }))));
   us.forEach(u => {
     const r = R(u.uid), fb = (T.feedback[u.uid] || {})[asKey(aid)] || {};
     const live = r && !r.submitted && Date.now() - asMs(r.updated) < 60000;
-    const status = !r || !r.startedAt ? el('span', { class: 'small', text: 'not started' }) : r.submitted ? el('span', { class: 'tag ' + (r.submitReason === 'manual' ? 'd' : r.submitReason === 'exits' ? 'm' : 'f'), text: r.submitReason === 'manual' ? 'Submitted' : r.submitReason === 'time' ? 'Auto: time' : r.submitReason === 'exits' ? 'Auto: 3 exits' : 'Auto: closed' }) : el('span', { class: 'tag f', text: 'Writing' });
+    const status = !r || !r.startedAt ? el('span', { class: 'small', text: 'not started' }) : r.submitted ? el('span', { class: 'tag ' + (r.submitReason === 'manual' ? 'd' : r.submitReason === 'exits' ? 'm' : 'f'), text: r.submitReason === 'manual' ? 'Submitted' : r.submitReason === 'time' ? 'Auto: time' : r.submitReason === 'exits' ? 'Auto: 3 exits' : 'Auto: closed' }) : r.paused ? el('span', { class: 'tag', text: '⏸ Paused' }) : el('span', { class: 'tag f', text: 'Writing' });
     const exits = r ? el('span', { class: (r.exits || 0) ? 'bad' : '', title: (r.exitLog || []).map(e => new Date(e.t).toLocaleTimeString() + ' — ' + e.k).join('\n') || 'no exits', text: `${r.exits || 0} / ${m.maxExits || 3}` }) : '—';
     const tl = !r || !r.startedAt ? '—' : r.submitted ? fmtSecs(r.time || 0) + ' used' : fmtClock(asRemaining(r, m)) + ' left';
     const acts = el('div', { style: 'display:flex;gap:4px;flex-wrap:wrap' },
@@ -2347,7 +2424,7 @@ async function boot() {
     S.unsub.push(Backend.watchMyFeedback(f => { S.feedback = f || {}; if (!first && !S.cur) route(); }));
     S.unsub.push(Backend.watchAssessMeta(mm => {
       AS.meta = mm || {};
-      if (EXAM) { const x = AS.meta[EXAM.aid]; if (!x || x.status !== 'open') examSubmit('closed'); else EXAM.meta = { ...EXAM.meta, ...x }; return; }
+      if (EXAM) { const x = AS.meta[EXAM.aid]; if (x && x.status === 'paused') examPause(); else if (!x || x.status !== 'open') examSubmit('closed'); else EXAM.meta = { ...EXAM.meta, ...x }; return; }
       if (!first) asRefresh();
     }));
     if (u.isTeacher) teacherStart();
