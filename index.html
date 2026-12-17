@@ -1487,11 +1487,29 @@ function teacherStart() {
   T.unsub.push(Backend.watchAllAssessResults(r => { AS.all = r || {}; asRefresh(); }));
 }
 let _tRefreshTimer = null;
+// keep the page and inner list scroll positions when a live update rebuilds the view
+const SCROLL_BOXES = '#main .gridwrap, #main .scrollkeep, #main table, #main [style*="overflow"]';
+function keepScroll(fn) {
+  const main = $('#main'); const x = window.scrollX, y = window.scrollY;
+  const boxes = [...document.querySelectorAll(SCROLL_BOXES)].map(b => [b.scrollTop, b.scrollLeft]);
+  if (main) main.style.minHeight = main.offsetHeight + 'px';
+  const restore = () => {
+    [...document.querySelectorAll(SCROLL_BOXES)].forEach((b, i) => { if (boxes[i]) { b.scrollTop = boxes[i][0]; b.scrollLeft = boxes[i][1]; } });
+    window.scrollTo(x, y);
+    requestAnimationFrame(() => { window.scrollTo(x, y); if (main) main.style.minHeight = ''; });
+  };
+  const r = fn(); if (r && typeof r.then === 'function') r.then(restore, restore); else restore();
+}
+// true while the teacher is typing in a field of the page (the refresh waits)
+function userIsTyping() {
+  const a = document.activeElement;
+  return !!(a && a.closest && a.closest('#main') && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && !['button', 'checkbox', 'radio', 'submit'].includes(a.type)) || a.isContentEditable));
+}
 function teacherRefresh() {
   asRefresh();
   if (!(location.hash.startsWith('#/teacher') || (!location.hash && S.user && S.user.isTeacher))) return;
   if (document.querySelector('.modal')) return;    // do not rebuild under an open modal
-  clearTimeout(_tRefreshTimer); _tRefreshTimer = setTimeout(() => renderTeacher($('#main')), 150);
+  clearTimeout(_tRefreshTimer); _tRefreshTimer = setTimeout(function tick() { if (userIsTyping()) { _tRefreshTimer = setTimeout(tick, 2000); return; } keepScroll(() => renderTeacher($('#main'))); }, 150);
 }
 const pctClass = (d) => !d ? 'c0' : (d.done || d.submitted) ? 'c4' : d.pct >= 80 ? 'c3' : d.pct >= 40 ? 'c2' : d.pct > 0 ? 'c1' : 'c0';
 const classes = () => [...new Set(T.users.map(u => u.cls || '—'))].sort();
@@ -2359,7 +2377,7 @@ function asRefresh() {
   if (document.querySelector('.modal')) return;
   if (S.user && !S.user.isTeacher && S.cur) return;
   if (/\/preview$/.test(location.hash)) return;
-  clearTimeout(_asRefreshTimer); _asRefreshTimer = setTimeout(() => { const mm = location.hash.match(/^#\/assess(?:\/([\w-]+))?(?:\/(preview))?/); renderAssess($('#main'), mm && mm[1], mm && mm[2]); }, 200);
+  clearTimeout(_asRefreshTimer); _asRefreshTimer = setTimeout(function tick() { if (userIsTyping()) { _asRefreshTimer = setTimeout(tick, 2000); return; } const mm = location.hash.match(/^#\/assess(?:\/([\w-]+))?(?:\/(preview))?/); keepScroll(() => renderAssess($('#main'), mm && mm[1], mm && mm[2])); }, 200);
 }
 setInterval(() => { if (S.user && S.user.isTeacher && /^#\/assess\/[\w-]+$/.test(location.hash)) asRefresh(); }, 15000);
 
